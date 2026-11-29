@@ -1,0 +1,141 @@
+# ============================================================================
+# Common offensive words — thin.ly's ready-made hidden words (CREATOR_PAGES.md
+# §11, phase 4). A comment containing one is held for the creator's review
+# when "Hold common offensive words" is on in their Page settings (it is,
+# unless they switch it off).
+#
+# Loaded by app/services/hidden_words.rb (HiddenWords.offensive?). One word or
+# phrase per line; blank lines and lines starting with "#" are ignored. Each
+# entry matches the way a creator's own hidden words do: capitals, accents,
+# digits for letters (k1ll), spaced-out (k.y.s) and stretched letters don't
+# get past it; a word matches whole words only, plural included; a phrase
+# matches with any spaces or punctuation between its words.
+#
+# What's here: slurs, threats, sexual harassment, and urging someone to hurt
+# themselves, in English. What isn't, on purpose: everyday swearing ("this is
+# fucking great" is praise), and words with ordinary meanings that would hold
+# innocent comments (a creator adds those to their own list if they want).
+# Held comments are never lost: the creator can show any of them.
+# ============================================================================
+
+# ── Urging self-harm, wishing death ─────────────────────────────────────────
+kill yourself
+kill urself
+kill ur self
+go kill yourself
+kys
+neck yourself
+hang yourself
+drink bleach
+go die
+hope you die
+i hope you die
+you should die
+you deserve to die
+die in a fire
+nobody would miss you
+
+# ── Threats ─────────────────────────────────────────────────────────────────
+i will kill you
+i'll kill you
+ill kill you
+im going to kill you
+i'm going to kill you
+gonna kill you
+i know where you live
+watch your back
+
+# ── Sexual harassment ───────────────────────────────────────────────────────
+send nudes
+send noods
+send me nudes
+nudes pls
+nudes please
+show your tits
+show me your tits
+show your boobs
+show me your boobs
+suck my dick
+suck my cock
+sit on my face
+rape you
+i'll rape you
+gonna rape you
+
+# ── Harassment ──────────────────────────────────────────────────────────────
+fuck you
+fuck u
+fuckyou
+f*ck you
+fck you
+fuk you
+go fuck yourself
+fuck yourself
+fuck off
+stfu
+shut the fuck up
+piece of shit
+son of a bitch
+dumb bitch
+stupid bitch
+ugly bitch
+fat bitch
+you bitch
+motherfucker
+mother fucker
+cunt
+twat
+whore
+slut
+skank
+dickhead
+asshole
+dumbass
+you're ugly
+youre ugly
+your ugly
+ur ugly
+you are ugly
+fat pig
+fat cow
+ugly pig
+nobody likes you
+everyone hates you
+you're worthless
+youre worthless
+you are worthless
+
+# ── Slurs: disability ───────────────────────────────────────────────────────
+retard
+retarded
+tard
+mongoloid
+
+# ── Slurs: sexuality and gender ─────────────────────────────────────────────
+faggot
+fag
+dyke
+tranny
+shemale
+
+# ── Slurs: race, ethnicity and religion ─────────────────────────────────────
+nigger
+nigga
+coon
+spic
+spick
+wetback
+beaner
+chink
+gook
+kike
+raghead
+towelhead
+sandnigger
+paki
+porch monkey
+jungle bunny
+camel jockey
+redskin
+squaw
+zipperhead
