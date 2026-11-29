@@ -154,9 +154,19 @@ RSpec.describe Plan, type: :model do
   end
 
   describe '#campaigns_limit_exceeded?' do
-    it 'returns true when campaign count reaches the plan cap' do
-      plan.campaigns.times { create(:link_campaign, user: user) }
+    it 'returns true when guided campaigns reach the plan cap' do
+      plan.campaigns.times { create(:link_campaign, :guided, user: user) }
+      expect(plan.campaigns_used(user)).to eq(plan.campaigns)
       expect(plan.campaigns_limit_exceeded?(user)).to be true
+    end
+
+    it 'leaves link groups out, the Default one included' do
+      (plan.campaigns + 2).times { create(:link_campaign, user: user) }
+      create(:link_campaign, :guided, user: user)
+
+      expect(user.link_campaigns.where(default: true)).to exist
+      expect(plan.campaigns_used(user)).to eq(1)
+      expect(plan.campaigns_limit_exceeded?(user)).to be false
     end
   end
 end

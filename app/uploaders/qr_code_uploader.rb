@@ -3,8 +3,8 @@ class QrCodeUploader < CarrierWave::Uploader::Base
   # include CarrierWave::RMagick
   # include CarrierWave::MiniMagick
 
-  # Storage is configured globally in config/initializers/carrierwave.rb
-  # Test environment uses :file, production/development uses :fog (S3)
+  # Storage is configured globally in config/initializers/carrierwave.rb:
+  # S3 in production, files on this machine in development and test.
 
   # Override the directory where uploaded files will be stored.
   # This is a sensible default for uploaders that are meant to be mounted:

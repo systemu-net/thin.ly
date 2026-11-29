@@ -1,0 +1,21 @@
+<%= @support.display_name %> supported you
+
+Hi <%= @name %>,
+
+<%= @support.display_name %> just gave you <%= @what %>.
+<% if @support.message.present? %>
+
+"<%= @support.message %>"
+<% end %>
+<% if @source[:kind] != "direct" %>
+
+They came from <%= @source[:label] %>.
+<% end %>
+<% if @support.is_private? %>
+
+They asked to stay private, so your page shows them as "Someone".
+<% end %>
+
+Say thank you: <%= @origin %>/earnings
+
+A reply shows under their message on your page. You can turn these emails off in Settings > Billing > Emails.

@@ -16,6 +16,12 @@ abort("The Rails environment is running in production mode!") if Rails.env.produ
 require 'rspec/rails'
 require 'support/auth_helpers'
 require 'support/fake_redis'
+require 'support/campaign_helpers'
+require 'support/support_payments_helpers'
+require 'support/revenue_helpers'
+require 'support/photo_fixtures'
+require 'support/post_helpers'
+require 'support/membership_helpers'
 require 'sidekiq/testing'
 # Add additional requires below this line. Rails is not loaded until this point!
 
@@ -55,6 +61,15 @@ RSpec.configure do |config|
   # Configure Sidekiq to use inline mode in tests
   config.before(:each) do
     Sidekiq::Testing.inline!
+    # The test environment can see a real ANTHROPIC_API_KEY. No spec may call
+    # Claude for posts: specs that test suggestions switch this back on and
+    # hand PostCopilot a fake client.
+    allow(PostCopilot).to receive(:configured?).and_return(false)
+    # Nor for campaigns, nor anywhere a copilot isn't handed a fake client:
+    # without the key, building a real client raises Unavailable instead of
+    # spending money. (A spec once switched the campaign copilot on without a
+    # fake and reached the real API.)
+    allow(CampaignCopilot).to receive(:api_key).and_return(nil)
   end
 
   config.after(:each) do

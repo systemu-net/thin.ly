@@ -60,6 +60,13 @@ class FakeRedis
     (@sets[key.to_s] || Set.new).include?(member.to_s)
   end
 
+  # -- hyperloglog (exact here: a set) ----------------------------------------
+  # PostViews counts unique viewers with PFADD, which answers whether the
+  # element was new.
+  def pfadd(key, member)
+    (@sets["hll:#{key}"] ||= Set.new).add?(member.to_s) ? true : false
+  end
+
   # -- ttl (no-op; specs don't assert expiry timing) --------------------------
   def expire(key, _ttl)
     @expires[key.to_s] = true

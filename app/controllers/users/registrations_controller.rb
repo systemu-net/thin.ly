@@ -16,9 +16,16 @@ class Users::RegistrationsController < Devise::RegistrationsController
   # end
 
   # POST /resource
-  # def create
-  #   super
-  # end
+  # Records where the new customer came from (a rep's or a friend's ?ref=, UTM
+  # tags) so the sales cockpit can credit the right person.
+  def create
+    super do |user|
+      next unless user.persisted?
+
+      SignupAttribution.stamp!(user, params[:attribution])
+      FirstWeek.welcome!(user)
+    end
+  end
 
   # GET /resource/edit
   # def edit
@@ -55,6 +62,15 @@ class Users::RegistrationsController < Devise::RegistrationsController
   protected
   def configure_sign_up_params
     devise_parameter_sanitizer.permit(:sign_up, keys: [ :terms_accepted, :avatar, :avatar_cache ])
+  end
+
+  # The @name claimed on the homepage comes along as user[handle]. The profile
+  # made at sign-up gets it if it's still free; if not, sign-up goes ahead
+  # with the usual handle (User#create_default_profile).
+  def build_resource(hash = {})
+    super
+    claimed = params[:user][:handle] if params[:user].is_a?(ActionController::Parameters)
+    resource.signup_handle = claimed if claimed.is_a?(String)
   end
 
   # If you have extra params to permit, append them to the sanitizer.

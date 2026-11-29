@@ -8,12 +8,17 @@ module Api
       before_action :check_link_authorization, only: %i[show update destroy analytics]
       before_action :check_api_limit, only: %i[create]
 
+      # The Links page: one page of links with each one's week (LinksOverview),
+      # the account's week for the strip on top, and the counts behind the
+      # filter chips. `state=attention` is the "Needs a look" filter.
       def index
-        scope = current_user.links.includes(:qr_codes, :routing_rules)
-        scope = scope.where(state: params[:state]) if params[:state].present?
+        overview = LinksOverview.new(current_user)
+        scope = current_user.links.includes(:qr_codes, :routing_rules, :link_campaign, :campaign_channel, :custom_domain)
+        scope = filter_by_state(scope, params[:state])
+        scope = scope.where(link_campaign_id: params[:campaign_id]) if params[:campaign_id].present?
         if params[:search].present?
-          q = "%#{params[:search].strip}%"
-          scope = scope.where("title ILIKE ? OR original_url ILIKE ?", q, q)
+          q = "%#{ActiveRecord::Base.sanitize_sql_like(params[:search].strip)}%"
+          scope = scope.where("links.title ILIKE :q OR links.original_url ILIKE :q OR links.lookup_code ILIKE :q", q: q)
         end
         scope = apply_sorting(scope, params[:sort_by], params[:order])
 
@@ -27,8 +32,11 @@ module Api
           paused:       state_counts["paused"].to_i,
           expired:      state_counts["expired"].to_i,
           draft:        state_counts["draft"].to_i,
-          total_clicks: current_user.links.sum(:clicks_count)
+          total_clicks: current_user.links.sum(:clicks_count),
+          attention:    overview.attention_count
         }
+        @week = overview.for_links(@links)
+        @summary = overview.summary
 
         render :index, status: :ok
       end
@@ -57,21 +65,41 @@ module Api
         if @link
           # Block unsafe links and show warning page
           if @link.is_safe == false
-            return redirect_to unsafe_link_path
+            return redirect_to thinly_page(unsafe_link_path), allow_other_host: true
           end
 
           destination = resolve_governance_destination(@link)
 
           # Nil destination means the link is paused/expired with no fallback URL
           if destination.nil?
-            return redirect_to link_not_found_path
+            return link_not_found
           end
 
+          # Crawlers and link-preview fetchers always get the plain redirect:
+          # they must reach the destination's own title and image, and they are
+          # never given a click id or shown a pixel.
+          human = !BotDetector.bot?(request.user_agent)
+
+          # A click id lets the destination report a conversion back against
+          # this exact click (see TrackingController / ConversionsController).
+          click_uid = human && @link.tracks_conversions? ? SecureRandom.urlsafe_base64(12) : nil
+          destination = TrackedUrl.with_click_id(destination, click_uid)
+
           Rails.logger.debug("Redirecting to: #{destination}")
-          log_click(@link)
-          redirect_to destination, allow_other_host: true
+          log_click(@link, click_uid)
+
+          # The bridge navigates from script, so it is only ever used for plain
+          # web destinations. Anything else (app deep links, odd schemes) keeps
+          # the HTTP redirect, where the browser applies its own scheme rules.
+          web_destination = destination.match?(%r{\Ahttps?://}i)
+          bridge = human && web_destination ? PixelBridge.for(@link, country: viewer_country) : nil
+          if bridge
+            render_pixel_bridge(destination, bridge)
+          else
+            redirect_to destination, allow_other_host: true
+          end
         else
-          redirect_to link_not_found_path
+          link_not_found
         end
       end
 
@@ -86,10 +114,13 @@ module Api
       end
 
       def create
+        domain, refusal = domain_choice
+        return render(**refusal) if refusal
+
         shortener = Shortener.new(
           link_params[:original_url],
           current_user.id,
-          link_params.except(:original_url).to_h
+          link_params.except(:original_url, :custom_domain_id).to_h.merge(domain)
         )
         @link = shortener.generate_short_link
 
@@ -104,7 +135,10 @@ module Api
       end
 
       def update
-        @link.update(link_params)
+        domain, refusal = domain_choice
+        return render(**refusal) if refusal
+
+        @link.update(link_params.except(:custom_domain_id).merge(domain.slice(:custom_domain_id)))
 
         if @link.errors.any?
           return render json: { errors: @link.errors.full_messages }, status: :unprocessable_content
@@ -232,8 +266,18 @@ module Api
           order == "asc" ? scope.by_clicks_asc : scope.by_clicks_desc
         when "last_clicked"
           order == "asc" ? scope.by_last_clicked_asc : scope.by_last_clicked_desc
+        when "people", "clicks_7d"
+          LinksOverview.order_by_people(scope, direction: order)
         else
           scope.by_created_desc # default
+        end
+      end
+
+      def filter_by_state(scope, state)
+        case state
+        when nil, "", "all" then scope
+        when "attention" then LinksOverview.needing_attention(scope)
+        else scope.where(state: state)
         end
       end
 
@@ -258,11 +302,30 @@ module Api
           :original_url, :title, :description,
           :state, :governance_enabled, :activates_at, :expires_at,
           :click_cap, :expired_redirect_url, :paused_redirect_url,
-          :password_protected, :link_campaign_id
+          :password_protected, :link_campaign_id, :custom_domain_id
         )
       end
 
-      def log_click(link)
+      # Which domain a link is shown with, when the request says. Absent: a new
+      # link takes the default live domain. Blank: thin.ly. An id: that domain,
+      # if it is this account's, live, and the plan includes domains.
+      # => [attributes to merge, render options to refuse with (or nil)]
+      def domain_choice
+        return [ {}, nil ] unless params[:link].respond_to?(:key?) && params[:link].key?(:custom_domain_id)
+
+        chosen = params[:link][:custom_domain_id].presence
+        return [ { custom_domain_id: nil, use_default_domain: false }, nil ] unless chosen
+
+        unless PlanEntitlements.limit(current_user, :custom_domains).positive?
+          return [ {}, { json: { error: "Links on your own domain come with the #{PlanEntitlements.first_tier_with(:custom_domains).capitalize} plan.", upgrade: true }, status: :too_many_requests } ]
+        end
+        domain = current_user.custom_domains.live.find_by(id: chosen)
+        return [ {}, { json: { errors: [ "That domain isn't live on your account" ] }, status: :unprocessable_content } ] unless domain
+
+        [ { custom_domain_id: domain.id }, nil ]
+      end
+
+      def log_click(link, click_uid = nil)
         # Capture the 'r' parameter to track source (e.g., ?r=qr for QR code scans)
         source = params[:r]
 
@@ -275,8 +338,25 @@ module Api
           request.user_agent,
           request.referrer,
           source,
-          cloudfront_headers
+          cloudfront_headers,
+          click_uid
         )
+      end
+
+      # Two-letter country from the CDN edge; nil when not behind one (local/dev).
+      def viewer_country
+        (request.headers["CloudFront-Viewer-Country"].presence ||
+         request.headers["CF-IPCountry"].presence).to_s.strip.upcase.presence
+      end
+
+      # A minimal page that loads the customer's retargeting pixels and then
+      # moves the visitor on. Never cached: each view is one click.
+      def render_pixel_bridge(destination, bridge)
+        response.set_header("Cache-Control", "no-store")
+        @destination = destination
+        @destination_host = URI.parse(destination).host rescue nil
+        @bridge = bridge
+        render "static/pixel_bridge", layout: false, formats: [ :html ]
       end
 
       def extract_cloudfront_headers
@@ -315,13 +395,36 @@ module Api
         render json: { error: "Link not found" }, status: :not_found unless @link
       end
 
+      # On thin.ly every link resolves. On a customer's own domain
+      # (go.yourbrand.com) only that customer's links do, so a brand never
+      # vouches for someone else's link — see CUSTOM_DOMAINS.md.
       def set_link_for_lookup
-        @link = Link.find_by(lookup_code: params[:lookup_code])
+        @custom_domain = CustomDomain.serving_for(request.host)
+        scope = @custom_domain ? Link.where(user_id: @custom_domain.user_id) : Link
+        @link = scope.find_by(lookup_code: params[:lookup_code])
         # Don't render anything here - let lookup_code action handle the response
       end
 
+      # thin.ly's own pages (the unsafe-link warning) live on thin.ly, whatever
+      # host the short link was opened on.
+      def thinly_page(path)
+        @custom_domain ? "#{SalesMessages.app_origin}#{path}" : path
+      end
+
+      def link_not_found
+        return redirect_to(link_not_found_path) unless @custom_domain
+        return redirect_to(@custom_domain.not_found_url, allow_other_host: true) if @custom_domain.not_found_url.present?
+
+        render "custom_domain_hosts/not_found", layout: false, status: :not_found, formats: :html
+      end
+
+      # Paused, expired and over its click cap mean the same for every link: the
+      # Links page lets anyone pause or expire any link, so a click has to
+      # respect it. Routing rules need request details and only exist on links
+      # with link controls switched on (`governance_enabled`), so only those
+      # pay for building the context.
       def resolve_governance_destination(link)
-        return link.original_url unless link.governance_enabled?
+        return link.resolve_destination unless link.governance_enabled?
 
         cloudfront = extract_cloudfront_headers
         context = {

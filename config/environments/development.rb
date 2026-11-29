@@ -102,4 +102,6 @@ Rails.application.configure do
     "localhost",
     ENV["DEV_HOST"].split("//").last
   ]
+  # Customers' own short domains, as in production (CUSTOM_DOMAINS.md).
+  config.host_authorization = { exclude: ->(request) { CustomDomain.serves?(request.host) } }
 end

@@ -1,0 +1,36 @@
+<h1>Welcome to thin.ly</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>Thanks for joining. Three things are worth doing first — each takes a minute or two:</p>
+
+<table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin: 8px 0 20px;">
+  <tr>
+    <td style="padding: 10px 0; border-bottom: 1px solid #ececf0;">
+      <strong>1. Make a short link.</strong> Paste any address on Home and share it anywhere.
+      We'll email you the moment it gets its first click.
+    </td>
+  </tr>
+  <tr>
+    <td style="padding: 10px 0; border-bottom: 1px solid #ececf0;">
+      <strong>2. Put your links on your page.</strong>
+      <% if @handle %>Your page lives at <a href="<%= @origin %>/@<%= @handle %>"><%= @origin.sub(%r{\Ahttps?://}, "") %>/@<%= @handle %></a> — made for your bio.<% else %>One page for your bio, with everything on it.<% end %>
+    </td>
+  </tr>
+  <tr>
+    <td style="padding: 10px 0;">
+      <strong>3. Planning to promote something?</strong> Tell thin.ly the goal and the budget,
+      and it drafts the whole campaign: where to spend, the links and the copy.
+    </td>
+  </tr>
+</table>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/" class="button">Make my first link</a>
+</p>
+
+<hr class="divider">
+
+<p style="font-size: 14px; color: #a8aaaf;">
+  Stuck, or wondering whether thin.ly fits what you're doing? Reply to this email — a person reads every one.
+</p>

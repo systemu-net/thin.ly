@@ -1,0 +1,19 @@
+<h1>Someone just clicked your link</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  <% if @title %>“<strong><%= @title %></strong>”<% else %>Your link<% end %> just got its first click from a real person<%= " in #{@where}" if @where %><%= " on #{@device == "mobile" ? "a phone" : "a #{@device}"}" if @device %>.
+  That's your first click on thin.ly.
+</p>
+
+<p>Where the next hundred usually come from:</p>
+<ul style="margin: 0 0 16px; padding-left: 20px; color: #51545e; line-height: 1.7;">
+  <li>Put the link in your bio (Instagram, TikTok, LinkedIn) — or your whole thin.ly page.</li>
+  <li>Add its QR code to a flyer, a menu or a receipt. Scans are counted too.</li>
+  <li>Share it again where it was clicked — the same place usually works twice.</li>
+</ul>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/links" class="button">See who's clicking</a>
+</p>

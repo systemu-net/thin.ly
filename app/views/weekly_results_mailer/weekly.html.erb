@@ -1,0 +1,69 @@
+<% r = @report %>
+<h1><%= r[:quiet] ? "Your links are ready when you are" : "Your week on thin.ly" %></h1>
+
+<p>Hi <%= @name %>,</p>
+
+<% if r[:quiet] %>
+  <p>No clicks on your links this week or last. That usually just means they haven't been shared yet — the step below is the quickest way to change that.</p>
+<% else %>
+  <table class="info-box" width="100%" cellpadding="0" cellspacing="0" role="presentation">
+    <tr>
+      <td style="padding: 14px 16px;">
+        <div class="label">Clicks this week</div>
+        <div style="font-size: 26px; font-weight: 700; color: #1b1b1f; line-height: 1.2;">
+          <%= count(r[:clicks]) %>
+          <% if r[:change_percent] && r[:change_percent] != 0 %>
+            <span style="font-size: 14px; font-weight: 600; color: <%= r[:change_percent].positive? ? "#1f7a4d" : "#b4442b" %>;">
+              <%= r[:change_percent].positive? ? "▲" : "▼" %> <%= r[:change_percent].abs %>% vs the week before
+            </span>
+          <% elsif r[:clicks_before].positive? && r[:clicks_before] != r[:clicks] %>
+            <span style="font-size: 14px; font-weight: 600; color: #51545e;">
+              <%= r[:clicks] > r[:clicks_before] ? "up" : "down" %> from <%= count(r[:clicks_before]) %> the week before
+            </span>
+          <% end %>
+        </div>
+        <div style="font-size: 13px; color: #6b6e76;">Real people only — bots are left out.<% if r[:qr_scans].positive? %> <%= count(r[:qr_scans]) %> came from QR codes.<% end %></div>
+      </td>
+    </tr>
+  </table>
+
+  <% if r[:top_links].any? %>
+    <p style="margin-top: 20px; font-weight: 600;">Your best links</p>
+    <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-bottom: 16px;">
+      <% r[:top_links].each do |link| %>
+        <tr>
+          <td style="padding: 6px 0; border-bottom: 1px solid #ececf0;">
+            <a href="<%= link[:url] %>" style="color: #1b1b1f; text-decoration: none;"><%= link[:title] %></a>
+          </td>
+          <td style="padding: 6px 0; border-bottom: 1px solid #ececf0; text-align: right; white-space: nowrap; color: #51545e;">
+            <%= count(link[:clicks]) %> <%= "click".pluralize(link[:clicks]) %>
+          </td>
+        </tr>
+      <% end %>
+    </table>
+  <% end %>
+
+  <% if r[:supporters].positive? %>
+    <p><strong><%= r[:supporters] %> new <%= "supporter".pluralize(r[:supporters]) %></strong> this week, <%= money(r[:earned_cents]) %> in total. Replying to them takes a moment in Earnings, and it shows under their message on your page.</p>
+  <% end %>
+
+  <% if r[:campaign] %>
+    <p><strong><%= r[:campaign][:name] %>:</strong> <%= count(r[:campaign][:visitors]) %> <%= "visitor".pluralize(r[:campaign][:visitors]) %> this week<% if r[:campaign][:budget_cents].positive? %> on a <%= money(r[:campaign][:budget_cents]) %> budget<% end %>.</p>
+  <% end %>
+<% end %>
+
+<hr class="divider">
+
+<p style="font-weight: 600; margin-bottom: 4px;">One thing to do next</p>
+<p><%= r[:next_step][:text] %></p>
+<p style="text-align: center; margin: 22px 0 8px;">
+  <a href="<%= r[:next_step][:url] %>" class="button"><%= r[:next_step][:label] %></a>
+</p>
+
+<hr class="divider">
+
+<p style="font-size: 13px; color: #a8aaaf;">
+  You get this every Monday because you have links on thin.ly.
+  <a href="<%= @unsubscribe_url %>" style="color: #a8aaaf;">Stop weekly results</a> — one click, no sign-in.
+  <% if @postal_address %><br><%= @postal_address %><% end %>
+</p>

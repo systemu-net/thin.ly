@@ -127,8 +127,10 @@ Rails.application.configure do
     "d2zf7dm8bk6c85.cloudfront.net" # Specific CloudFront distribution
   ]
   # Skip DNS rebinding protection for the health check endpoint
-  # This allows ELB health checks to pass regardless of Host header
-  config.host_authorization = { exclude: ->(request) { request.path == "/up" } }
+  # This allows ELB health checks to pass regardless of Host header.
+  # Customers' own short domains (go.yourbrand.com) are let through too, once
+  # proven theirs — routes.rb then gives them short links and nothing else.
+  config.host_authorization = { exclude: ->(request) { request.path == "/up" || CustomDomain.serves?(request.host) } }
 
   config.action_mailer.default_url_options = { host: "thin.ly" }
 end

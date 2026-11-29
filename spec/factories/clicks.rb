@@ -23,6 +23,7 @@
 #  region          :string
 #  source          :string
 #  timezone        :string
+#  uid             :string
 #  user_agent      :string
 #  created_at      :datetime         not null
 #  updated_at      :datetime         not null
@@ -40,6 +41,7 @@
 #  index_clicks_on_link_id             (link_id)
 #  index_clicks_on_region              (region)
 #  index_clicks_on_source              (source)
+#  index_clicks_on_uid                 (uid) UNIQUE WHERE (uid IS NOT NULL)
 #
 # Foreign Keys
 #

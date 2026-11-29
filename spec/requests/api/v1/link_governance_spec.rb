@@ -105,10 +105,11 @@ RSpec.describe "Link Governance API", type: :request do
   end
 
   describe "POST /api/v1/links/governance/pause_all" do
-    it "pauses all active governed links for current user" do
-      active_governed = create_list(:link, 2, user: user, governance_enabled: true, state: "active")
+    it "pauses every active link of the current user, with or without link controls" do
+      active = create_list(:link, 2, user: user, governance_enabled: true, state: "active")
       create(:link, user: user, governance_enabled: true, state: "paused")
-      create(:link, user: user, governance_enabled: false, state: "active")
+      quick = create(:link, user: user, governance_enabled: false, state: "active")
+      someone_elses = create(:link, user: create(:user), governance_enabled: true, state: "active")
 
       post "/api/v1/links/governance/pause_all",
            params: { reason: "Emergency stop" },
@@ -116,9 +117,21 @@ RSpec.describe "Link Governance API", type: :request do
 
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
-      expect(json["paused_count"]).to eq(2)
-      expect(json["paused_lookup_codes"].sort).to eq(active_governed.map(&:lookup_code).sort)
-      expect(active_governed.all? { |l| l.reload.state == "paused" }).to eq(true)
+      expect(json["paused_count"]).to eq(3)
+      expect(json["message"]).to eq("Paused 3 links.")
+      expect(json["paused_lookup_codes"].sort).to eq((active + [ quick ]).map(&:lookup_code).sort)
+      expect((active + [ quick ]).all? { |l| l.reload.state == "paused" }).to eq(true)
+      expect(someone_elses.reload.state).to eq("active")
+      expect(quick.governance_logs.last.reason).to eq("Emergency stop")
+    end
+
+    it "records a plain-language reason when none is given" do
+      link = create(:link, user: user, state: "active")
+
+      post "/api/v1/links/governance/pause_all", headers: headers
+
+      expect(JSON.parse(response.body)["message"]).to eq("Paused 1 link.")
+      expect(link.governance_logs.last.reason).to eq("Paused all links from the Links page")
     end
 
     it "returns 401 for unauthenticated requests" do
@@ -247,16 +260,41 @@ RSpec.describe "Campaigns API", type: :request do
   end
 
   describe "POST /api/v1/campaigns" do
-    it "returns 429 when campaign limit is reached" do
-      Plan::DEFAULT_PLAN[:campaigns].times { create(:link_campaign, user: user) }
+    it "makes a link group even when the plan's guided campaigns are all used" do
+      Plan::DEFAULT_PLAN[:campaigns].times { create(:link_campaign, :guided, user: user) }
+      4.times { create(:link_campaign, user: user) }
 
+      expect {
+        post "/api/v1/campaigns",
+             params: { campaign: { name: "Newsletter links", description: "Groups don't count" } },
+             headers: headers
+      }.to change(user.link_campaigns, :count).by(1)
+
+      expect(response).to have_http_status(:created)
+      group = user.link_campaigns.order(:id).last
+      expect(group).to have_attributes(name: "Newsletter links", guided?: false)
+      expect(user.plan.campaigns_used(user)).to eq(Plan::DEFAULT_PLAN[:campaigns])
+    end
+
+    it "can't make a guided campaign: a goal is not accepted here" do
       post "/api/v1/campaigns",
-           params: { campaign: { name: "Second Campaign", description: "Should fail" } },
+           params: { campaign: { name: "Sneaky", goal: "awareness" } },
            headers: headers
 
+      expect(response).to have_http_status(:created)
+      expect(user.link_campaigns.find_by!(name: "Sneaky")).not_to be_guided
+    end
+
+    it "slows down a script making groups" do
+      headers # make the user (and their Default group) before counting
+      allow(RequestThrottle).to receive(:allow?).and_return(false)
+
+      expect {
+        post "/api/v1/campaigns", params: { campaign: { name: "One too many" } }, headers: headers
+      }.not_to change(LinkCampaign, :count)
+
       expect(response).to have_http_status(:too_many_requests)
-      json = JSON.parse(response.body)
-      expect(json["error"]).to include("Campaign limit reached")
+      expect(JSON.parse(response.body)["error"]).to eq("That's a lot of new groups at once. Try again in a little while.")
     end
   end
 

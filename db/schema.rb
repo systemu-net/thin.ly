@@ -10,9 +10,38 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
+ActiveRecord::Schema[7.2].define(version: 2026_11_28_183001) do
   # These are extensions that must be enabled in order to support this database
+  enable_extension "pg_trgm"
   enable_extension "plpgsql"
+
+  create_table "account_events", force: :cascade do |t|
+    t.bigint "user_id"
+    t.string "name", null: false
+    t.integer "mrr_delta_cents", default: 0, null: false
+    t.integer "mrr_after_cents", default: 0, null: false
+    t.jsonb "properties", default: {}, null: false
+    t.datetime "occurred_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name", "occurred_at"], name: "index_account_events_on_name_and_occurred_at"
+    t.index ["user_id", "occurred_at"], name: "index_account_events_on_user_id_and_occurred_at"
+    t.index ["user_id"], name: "index_account_events_on_user_id"
+  end
+
+  create_table "api_keys", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "name", null: false
+    t.string "token_digest", null: false
+    t.string "token_hint", null: false
+    t.string "access", default: "full", null: false
+    t.datetime "last_used_at"
+    t.datetime "revoked_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["token_digest"], name: "index_api_keys_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_api_keys_on_user_id"
+  end
 
   create_table "api_requests", force: :cascade do |t|
     t.bigint "plan_id", null: false
@@ -40,6 +69,15 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["user_id"], name: "index_auth_events_on_user_id"
   end
 
+  create_table "blocks", force: :cascade do |t|
+    t.bigint "blocker_id", null: false
+    t.bigint "blocked_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["blocked_id"], name: "index_blocks_on_blocked_id"
+    t.index ["blocker_id", "blocked_id"], name: "index_blocks_on_blocker_id_and_blocked_id", unique: true
+  end
+
   create_table "brand_pages", force: :cascade do |t|
     t.bigint "user_id", null: false
     t.jsonb "content", default: {}, null: false
@@ -57,6 +95,45 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["published_version_id"], name: "index_brand_pages_on_published_version_id"
     t.index ["status"], name: "index_brand_pages_on_status"
     t.index ["user_id"], name: "index_brand_pages_on_user_id"
+  end
+
+  create_table "campaign_channels", force: :cascade do |t|
+    t.bigint "link_campaign_id", null: false
+    t.string "key", null: false
+    t.string "name", null: false
+    t.string "kind", default: "paid", null: false
+    t.string "status", default: "planned", null: false
+    t.bigint "budget_cents", default: 0, null: false
+    t.integer "position", default: 0, null: false
+    t.string "utm_source"
+    t.string "utm_medium"
+    t.jsonb "creative", default: {}, null: false
+    t.jsonb "checklist", default: [], null: false
+    t.jsonb "targeting", default: [], null: false
+    t.jsonb "benchmark", default: {}, null: false
+    t.jsonb "forecast", default: {}, null: false
+    t.text "rationale"
+    t.string "launch_url"
+    t.datetime "launched_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["link_campaign_id", "key"], name: "index_campaign_channels_on_link_campaign_id_and_key", unique: true
+    t.index ["link_campaign_id", "position"], name: "index_campaign_channels_on_link_campaign_id_and_position"
+    t.index ["link_campaign_id"], name: "index_campaign_channels_on_link_campaign_id"
+  end
+
+  create_table "campaign_spends", force: :cascade do |t|
+    t.bigint "link_campaign_id", null: false
+    t.bigint "campaign_channel_id", null: false
+    t.bigint "amount_cents", null: false
+    t.date "spent_on", null: false
+    t.string "note"
+    t.string "source", default: "manual", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["campaign_channel_id"], name: "index_campaign_spends_on_campaign_channel_id"
+    t.index ["link_campaign_id", "spent_on"], name: "index_campaign_spends_on_link_campaign_id_and_spent_on"
+    t.index ["link_campaign_id"], name: "index_campaign_spends_on_link_campaign_id"
   end
 
   create_table "clicks", force: :cascade do |t|
@@ -84,6 +161,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.boolean "is_tablet", default: false
     t.boolean "is_desktop", default: false
     t.boolean "is_bot", default: false
+    t.string "uid"
     t.index ["city"], name: "index_clicks_on_city"
     t.index ["country_name"], name: "index_clicks_on_country_name"
     t.index ["device_type", "created_at"], name: "index_clicks_on_device_and_created"
@@ -94,6 +172,98 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["link_id"], name: "index_clicks_on_link_id"
     t.index ["region"], name: "index_clicks_on_region"
     t.index ["source"], name: "index_clicks_on_source"
+    t.index ["uid"], name: "index_clicks_on_uid", unique: true, where: "(uid IS NOT NULL)"
+  end
+
+  create_table "collection_posts", force: :cascade do |t|
+    t.bigint "collection_id", null: false
+    t.bigint "post_id", null: false
+    t.integer "position", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["collection_id", "position"], name: "index_collection_posts_on_collection_id_and_position"
+    t.index ["collection_id", "post_id"], name: "index_collection_posts_on_collection_id_and_post_id", unique: true
+    t.index ["post_id"], name: "index_collection_posts_on_post_id"
+  end
+
+  create_table "collections", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.string "title", null: false
+    t.bigint "cover_media_asset_id"
+    t.integer "position", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["cover_media_asset_id"], name: "index_collections_on_cover_media_asset_id"
+    t.index ["profile_id", "position"], name: "index_collections_on_profile_id_and_position"
+  end
+
+  create_table "comments", force: :cascade do |t|
+    t.bigint "post_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "parent_id"
+    t.text "body", null: false
+    t.string "status", default: "visible", null: false
+    t.integer "replies_count", default: 0, null: false
+    t.datetime "removed_at"
+    t.bigint "removed_by_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.jsonb "held_for", default: [], null: false
+    t.boolean "held_offensive", default: false, null: false
+    t.index ["parent_id", "created_at", "id"], name: "index_comments_on_parent_thread"
+    t.index ["post_id", "created_at"], name: "index_comments_held", where: "((status)::text = 'held'::text)"
+    t.index ["post_id", "parent_id", "created_at", "id"], name: "index_comments_on_post_thread"
+    t.index ["user_id"], name: "index_comments_on_user_id"
+  end
+
+  create_table "conversions", force: :cascade do |t|
+    t.bigint "link_id", null: false
+    t.bigint "link_campaign_id"
+    t.bigint "campaign_channel_id"
+    t.bigint "click_id"
+    t.string "event_name", default: "conversion", null: false
+    t.bigint "value_cents", default: 0, null: false
+    t.string "currency", default: "USD", null: false
+    t.string "external_id"
+    t.string "source", default: "pixel", null: false
+    t.jsonb "metadata", default: {}, null: false
+    t.datetime "occurred_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["campaign_channel_id"], name: "index_conversions_on_campaign_channel_id"
+    t.index ["click_id"], name: "index_conversions_on_click_id"
+    t.index ["link_campaign_id", "occurred_at"], name: "index_conversions_on_link_campaign_id_and_occurred_at"
+    t.index ["link_campaign_id"], name: "index_conversions_on_link_campaign_id"
+    t.index ["link_id", "event_name", "external_id"], name: "index_conversions_on_link_event_external_id", unique: true, where: "(external_id IS NOT NULL)"
+    t.index ["link_id"], name: "index_conversions_on_link_id"
+  end
+
+  create_table "copilot_runs", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "link_campaign_id"
+    t.string "kind", null: false
+    t.string "model"
+    t.integer "input_tokens", default: 0, null: false
+    t.integer "output_tokens", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.index ["link_campaign_id"], name: "index_copilot_runs_on_link_campaign_id"
+    t.index ["user_id", "created_at"], name: "index_copilot_runs_on_user_id_and_created_at"
+    t.index ["user_id"], name: "index_copilot_runs_on_user_id"
+  end
+
+  create_table "creator_accounts", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "stripe_account_id", null: false
+    t.boolean "charges_enabled", default: false, null: false
+    t.boolean "payouts_enabled", default: false, null: false
+    t.boolean "details_submitted", default: false, null: false
+    t.string "country"
+    t.string "default_currency"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "stripe_portal_configuration_id"
+    t.index ["stripe_account_id"], name: "index_creator_accounts_on_stripe_account_id", unique: true
+    t.index ["user_id"], name: "index_creator_accounts_on_user_id", unique: true
   end
 
   create_table "credit_wallets", force: :cascade do |t|
@@ -115,6 +285,60 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["user_id"], name: "index_credit_wallets_on_user_id"
   end
 
+  create_table "custom_domains", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "hostname", null: false
+    t.string "token", null: false
+    t.string "status", default: "pending", null: false
+    t.datetime "owned_at"
+    t.datetime "pointed_at"
+    t.datetime "secured_at"
+    t.datetime "live_since"
+    t.datetime "last_checked_at"
+    t.datetime "next_check_at"
+    t.integer "check_failures", default: 0, null: false
+    t.jsonb "last_check", default: {}, null: false
+    t.boolean "default", default: false, null: false
+    t.string "root_url"
+    t.string "not_found_url"
+    t.datetime "live_notified_at"
+    t.datetime "broken_notified_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "edge_id"
+    t.datetime "edge_requested_at"
+    t.integer "edge_requests", default: 0, null: false
+    t.index ["edge_id"], name: "index_custom_domains_on_edge_id", unique: true, where: "(edge_id IS NOT NULL)"
+    t.index ["hostname"], name: "index_custom_domains_on_proven_hostname", unique: true, where: "(owned_at IS NOT NULL)"
+    t.index ["next_check_at"], name: "index_custom_domains_on_next_check_at"
+    t.index ["token"], name: "index_custom_domains_on_token", unique: true
+    t.index ["user_id", "hostname"], name: "index_custom_domains_on_user_id_and_hostname", unique: true
+    t.index ["user_id"], name: "index_custom_domains_on_user_id"
+    t.index ["user_id"], name: "index_custom_domains_one_default_per_user", unique: true, where: "\"default\""
+  end
+
+  create_table "follows", force: :cascade do |t|
+    t.bigint "follower_id", null: false
+    t.bigint "profile_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["follower_id", "profile_id"], name: "index_follows_on_follower_id_and_profile_id", unique: true
+    t.index ["profile_id", "created_at", "id"], name: "index_follows_newest_per_profile", order: { created_at: :desc, id: :desc }
+  end
+
+  create_table "idempotency_keys", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "scope", null: false
+    t.string "key", null: false
+    t.string "fingerprint", null: false
+    t.integer "response_status"
+    t.text "response_body"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id", "created_at"], name: "index_idempotency_keys_on_user_id_and_created_at"
+    t.index ["user_id", "scope", "key"], name: "index_idempotency_keys_on_user_id_and_scope_and_key", unique: true
+  end
+
   create_table "link_campaigns", force: :cascade do |t|
     t.bigint "user_id", null: false
     t.string "name", null: false
@@ -124,7 +348,22 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.datetime "updated_at", null: false
     t.string "accent_color", default: "#7c3aed", null: false
     t.boolean "default", default: false, null: false
+    t.string "goal"
+    t.bigint "budget_cents", default: 0, null: false
+    t.string "currency", default: "USD", null: false
+    t.date "starts_on"
+    t.date "ends_on"
+    t.string "destination_url"
+    t.string "brand_name"
+    t.text "offer"
+    t.string "audience"
+    t.text "audience_notes"
+    t.jsonb "plan", default: {}, null: false
+    t.integer "kpi_target"
+    t.boolean "track_conversions", default: true, null: false
+    t.datetime "launched_at"
     t.index ["accent_color"], name: "index_link_campaigns_on_accent_color"
+    t.index ["user_id", "goal"], name: "index_link_campaigns_on_user_id_and_goal"
     t.index ["user_id"], name: "index_link_campaigns_on_user_id"
   end
 
@@ -190,7 +429,12 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.boolean "password_protected", default: false, null: false
     t.string "password_digest"
     t.bigint "link_campaign_id"
+    t.bigint "campaign_channel_id"
+    t.string "variant"
+    t.bigint "custom_domain_id"
     t.index ["activates_at"], name: "index_links_on_activates_at"
+    t.index ["campaign_channel_id"], name: "index_links_on_campaign_channel_id"
+    t.index ["custom_domain_id"], name: "index_links_on_custom_domain_id"
     t.index ["expires_at"], name: "index_links_on_expires_at"
     t.index ["is_safe", "last_scanned_at"], name: "index_links_on_is_safe_and_last_scanned_at"
     t.index ["is_safe"], name: "index_links_on_is_safe"
@@ -200,6 +444,124 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["user_id", "clicks_count"], name: "index_links_on_user_and_clicks_count"
     t.index ["user_id", "created_at"], name: "index_links_on_user_and_created"
     t.index ["user_id"], name: "index_links_on_user_id"
+  end
+
+  create_table "media_assets", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "kind", default: "image", null: false
+    t.string "status", default: "uploading", null: false
+    t.string "visibility", default: "public", null: false
+    t.string "token", null: false
+    t.string "content_type", null: false
+    t.bigint "byte_size", null: false
+    t.integer "width"
+    t.integer "height"
+    t.string "dominant_color"
+    t.text "placeholder"
+    t.jsonb "variants", default: {}, null: false
+    t.jsonb "crop", default: {}, null: false
+    t.string "error"
+    t.datetime "uploaded_at"
+    t.datetime "processed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "post_id"
+    t.integer "position", default: 0, null: false
+    t.text "alt_text"
+    t.jsonb "moderation", default: {}, null: false
+    t.index ["post_id", "position"], name: "index_media_assets_on_post_id_and_position"
+    t.index ["status", "created_at"], name: "index_media_assets_on_status_and_created_at"
+    t.index ["token"], name: "index_media_assets_on_token", unique: true
+    t.index ["user_id", "created_at"], name: "index_media_assets_on_user_id_and_created_at"
+  end
+
+  create_table "membership_payments", force: :cascade do |t|
+    t.bigint "membership_id"
+    t.string "stripe_invoice_id", null: false
+    t.string "stripe_payment_intent_id"
+    t.integer "amount_cents", default: 0, null: false
+    t.integer "fee_cents", default: 0, null: false
+    t.integer "refunded_cents", default: 0, null: false
+    t.string "currency"
+    t.datetime "paid_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["membership_id"], name: "index_membership_payments_on_membership_id"
+    t.index ["stripe_invoice_id"], name: "index_membership_payments_on_stripe_invoice_id", unique: true
+    t.index ["stripe_payment_intent_id"], name: "index_membership_payments_on_stripe_payment_intent_id"
+  end
+
+  create_table "membership_tiers", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.string "name", null: false
+    t.integer "price_cents", null: false
+    t.string "currency", default: "USD", null: false
+    t.string "interval", default: "month", null: false
+    t.jsonb "benefits", default: [], null: false
+    t.text "welcome_note"
+    t.integer "position", default: 0, null: false
+    t.boolean "active", default: true, null: false
+    t.string "stripe_product_id"
+    t.string "stripe_price_id"
+    t.string "stripe_price_key"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["profile_id", "position"], name: "index_membership_tiers_on_profile_id_and_position"
+  end
+
+  create_table "memberships", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.bigint "member_user_id", null: false
+    t.bigint "tier_id"
+    t.string "kind", default: "tier", null: false
+    t.string "status", default: "incomplete", null: false
+    t.integer "amount_cents", null: false
+    t.string "currency", null: false
+    t.string "interval", null: false
+    t.integer "platform_fee_bps", default: 0, null: false
+    t.string "stripe_checkout_session_id"
+    t.string "stripe_subscription_id"
+    t.string "stripe_customer_id"
+    t.datetime "current_period_end"
+    t.boolean "cancel_at_period_end", default: false, null: false
+    t.datetime "started_at"
+    t.datetime "ended_at"
+    t.integer "total_paid_cents", default: 0, null: false
+    t.boolean "notify_posts", default: true, null: false
+    t.datetime "creator_notified_at"
+    t.bigint "click_id"
+    t.bigint "link_id"
+    t.bigint "link_campaign_id"
+    t.bigint "campaign_channel_id"
+    t.bigint "post_id"
+    t.jsonb "utm", default: {}, null: false
+    t.string "referrer"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["member_user_id", "status"], name: "index_memberships_on_member_user_id_and_status"
+    t.index ["post_id"], name: "index_memberships_on_post_id"
+    t.index ["profile_id", "status"], name: "index_memberships_on_profile_id_and_status"
+    t.index ["profile_id"], name: "index_memberships_on_profile_id"
+    t.index ["stripe_checkout_session_id"], name: "index_memberships_on_stripe_checkout_session_id", unique: true, where: "(stripe_checkout_session_id IS NOT NULL)"
+    t.index ["stripe_subscription_id"], name: "index_memberships_on_stripe_subscription_id", unique: true, where: "(stripe_subscription_id IS NOT NULL)"
+    t.index ["tier_id"], name: "index_memberships_on_tier_id"
+  end
+
+  create_table "notifications", force: :cascade do |t|
+    t.bigint "recipient_id", null: false
+    t.bigint "actor_id"
+    t.string "kind", null: false
+    t.string "subject_type"
+    t.bigint "subject_id"
+    t.jsonb "data", default: {}, null: false
+    t.datetime "read_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.datetime "emailed_at"
+    t.index ["actor_id"], name: "index_notifications_on_actor_id"
+    t.index ["recipient_id", "created_at"], name: "index_notifications_on_recipient_id_and_created_at"
+    t.index ["recipient_id", "kind", "subject_type", "subject_id"], name: "index_notifications_once_per_subject", unique: true
+    t.index ["recipient_id", "read_at"], name: "index_notifications_on_recipient_id_and_read_at"
   end
 
   create_table "page_views", force: :cascade do |t|
@@ -225,6 +587,17 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["visited_at"], name: "index_page_views_on_visited_at"
   end
 
+  create_table "pixel_attachments", force: :cascade do |t|
+    t.bigint "tracking_pixel_id", null: false
+    t.string "attachable_type", null: false
+    t.bigint "attachable_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["attachable_type", "attachable_id"], name: "index_pixel_attachments_on_attachable"
+    t.index ["tracking_pixel_id", "attachable_type", "attachable_id"], name: "index_pixel_attachments_uniqueness", unique: true
+    t.index ["tracking_pixel_id"], name: "index_pixel_attachments_on_tracking_pixel_id"
+  end
+
   create_table "plans", force: :cascade do |t|
     t.bigint "subscription_id", null: false
     t.integer "links"
@@ -235,6 +608,77 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.string "name", default: "Free", null: false
     t.integer "campaigns"
     t.index ["subscription_id"], name: "index_plans_on_subscription_id"
+  end
+
+  create_table "post_daily_stats", force: :cascade do |t|
+    t.bigint "post_id", null: false
+    t.date "date", null: false
+    t.integer "views", default: 0, null: false
+    t.integer "unique_viewers", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["post_id", "date"], name: "index_post_daily_stats_on_post_id_and_date", unique: true
+  end
+
+  create_table "post_likes", force: :cascade do |t|
+    t.bigint "post_id", null: false
+    t.bigint "user_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["post_id", "user_id"], name: "index_post_likes_on_post_id_and_user_id", unique: true
+    t.index ["user_id"], name: "index_post_likes_on_user_id"
+  end
+
+  create_table "post_saves", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.bigint "post_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["post_id"], name: "index_post_saves_on_post_id"
+    t.index ["user_id", "created_at", "id"], name: "index_post_saves_newest_per_user", order: { created_at: :desc, id: :desc }
+    t.index ["user_id", "post_id"], name: "index_post_saves_on_user_id_and_post_id", unique: true
+  end
+
+  create_table "post_tags", force: :cascade do |t|
+    t.bigint "post_id", null: false
+    t.bigint "tag_id", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["post_id", "tag_id"], name: "index_post_tags_on_post_id_and_tag_id", unique: true
+    t.index ["tag_id"], name: "index_post_tags_on_tag_id"
+  end
+
+  create_table "posts", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "link_id"
+    t.string "code"
+    t.text "caption"
+    t.string "status", default: "draft", null: false
+    t.string "audience", default: "public", null: false
+    t.string "aspect", default: "4:5", null: false
+    t.datetime "published_at"
+    t.datetime "scheduled_at"
+    t.datetime "pinned_at"
+    t.boolean "ask_for_support", default: false, null: false
+    t.boolean "show_support_count", default: false, null: false
+    t.integer "photos_count", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "min_tier_id"
+    t.datetime "members_notified_at"
+    t.integer "likes_count", default: 0, null: false
+    t.integer "comments_count", default: 0, null: false
+    t.integer "saves_count", default: 0, null: false
+    t.string "comments_mode", default: "everyone", null: false
+    t.datetime "schedule_when_ready_at"
+    t.index ["code"], name: "index_posts_on_code", unique: true, where: "(code IS NOT NULL)"
+    t.index ["link_id"], name: "index_posts_on_link_id", unique: true
+    t.index ["min_tier_id"], name: "index_posts_on_min_tier_id"
+    t.index ["profile_id", "published_at", "id"], name: "index_posts_published_grid", order: { published_at: :desc, id: :desc }, where: "((status)::text = 'published'::text)"
+    t.index ["profile_id", "status", "updated_at"], name: "index_posts_on_profile_status_updated"
+    t.index ["scheduled_at"], name: "index_posts_due", where: "((status)::text = 'scheduled'::text)"
+    t.index ["user_id"], name: "index_posts_on_user_id"
   end
 
   create_table "processed_stripe_events", force: :cascade do |t|
@@ -281,7 +725,14 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.jsonb "social_order", default: [], null: false
+    t.jsonb "features", default: [], null: false
+    t.bigint "cover_media_asset_id"
+    t.jsonb "hidden_words", default: [], null: false
+    t.boolean "hide_offensive_comments", default: true, null: false
+    t.index "lower((COALESCE(display_name, ''::character varying))::text) gin_trgm_ops", name: "index_profiles_on_display_name_trgm", using: :gin
+    t.index "lower((handle)::text) gin_trgm_ops", name: "index_profiles_on_handle_trgm", using: :gin
     t.index "lower((handle)::text)", name: "index_profiles_on_lower_handle", unique: true
+    t.index ["cover_media_asset_id"], name: "index_profiles_on_cover_media_asset_id"
     t.index ["user_id"], name: "index_profiles_on_user_id", unique: true
   end
 
@@ -294,6 +745,25 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.integer "scans_count", default: 0, null: false
     t.index ["link_id"], name: "index_qr_codes_on_link_id"
     t.index ["user_id"], name: "index_qr_codes_on_user_id"
+  end
+
+  create_table "reports", force: :cascade do |t|
+    t.bigint "reporter_id"
+    t.string "subject_type", null: false
+    t.bigint "subject_id", null: false
+    t.string "reason", null: false
+    t.text "details"
+    t.string "status", default: "open", null: false
+    t.bigint "resolved_by_id"
+    t.datetime "resolved_at"
+    t.text "resolution_note"
+    t.string "reporter_fingerprint"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["reporter_id"], name: "index_reports_on_reporter_id"
+    t.index ["resolved_by_id"], name: "index_reports_on_resolved_by_id"
+    t.index ["status", "created_at"], name: "index_reports_on_status_and_created_at"
+    t.index ["subject_type", "subject_id"], name: "index_reports_on_subject"
   end
 
   create_table "resources", force: :cascade do |t|
@@ -310,6 +780,26 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["page_id"], name: "index_resources_on_page_id"
   end
 
+  create_table "sign_in_links", force: :cascade do |t|
+    t.string "email", null: false
+    t.bigint "user_id"
+    t.string "token_digest", null: false
+    t.string "code_digest", null: false
+    t.integer "attempts", default: 0, null: false
+    t.datetime "expires_at", null: false
+    t.datetime "used_at"
+    t.string "name"
+    t.string "return_to"
+    t.jsonb "attribution"
+    t.boolean "terms_accepted", default: false, null: false
+    t.string "requested_ip"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["email", "created_at"], name: "index_sign_in_links_on_email_and_created_at"
+    t.index ["token_digest"], name: "index_sign_in_links_on_token_digest", unique: true
+    t.index ["user_id"], name: "index_sign_in_links_on_user_id"
+  end
+
   create_table "subscriptions", force: :cascade do |t|
     t.string "customer_id"
     t.bigint "user_id", null: false
@@ -323,8 +813,89 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.boolean "cancel_at_period_end", default: false, null: false
     t.string "stripe_price_id"
     t.string "product", default: "linkly", null: false
+    t.integer "mrr_cents", default: 0, null: false
+    t.datetime "paying_since"
+    t.datetime "canceled_at"
+    t.datetime "past_due_since"
+    t.jsonb "dunning", default: {}, null: false
+    t.datetime "paused_until"
+    t.index ["past_due_since"], name: "index_subscriptions_on_past_due_since"
+    t.index ["product", "status"], name: "index_subscriptions_on_product_and_status"
     t.index ["user_id", "product"], name: "index_subscriptions_on_user_id_and_product"
     t.index ["user_id"], name: "index_subscriptions_on_user_id"
+  end
+
+  create_table "support_pages", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.boolean "enabled", default: false, null: false
+    t.string "unit_name", default: "coffee", null: false
+    t.string "unit_emoji", default: "☕", null: false
+    t.integer "unit_price_cents", default: 500, null: false
+    t.string "currency", default: "USD", null: false
+    t.jsonb "suggested_quantities", default: [1, 3, 5], null: false
+    t.boolean "allow_custom_amount", default: true, null: false
+    t.string "headline"
+    t.text "thank_you_message"
+    t.string "goal_title"
+    t.bigint "goal_amount_cents"
+    t.datetime "goal_started_at"
+    t.boolean "show_supporters", default: true, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.string "stripe_monthly_product_id"
+    t.index ["profile_id"], name: "index_support_pages_on_profile_id", unique: true
+  end
+
+  create_table "supports", force: :cascade do |t|
+    t.bigint "support_page_id", null: false
+    t.bigint "profile_id", null: false
+    t.bigint "user_id", null: false
+    t.bigint "amount_cents", null: false
+    t.string "currency", default: "USD", null: false
+    t.integer "quantity", default: 1, null: false
+    t.bigint "platform_fee_cents", default: 0, null: false
+    t.string "supporter_name"
+    t.string "supporter_email"
+    t.text "message"
+    t.boolean "is_private", default: false, null: false
+    t.string "status", default: "pending", null: false
+    t.string "stripe_checkout_session_id"
+    t.string "stripe_payment_intent_id"
+    t.bigint "click_id"
+    t.bigint "link_id"
+    t.bigint "link_campaign_id"
+    t.bigint "campaign_channel_id"
+    t.jsonb "utm", default: {}, null: false
+    t.string "referrer"
+    t.text "reply"
+    t.datetime "replied_at"
+    t.boolean "hidden", default: false, null: false
+    t.datetime "paid_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "supporter_user_id"
+    t.datetime "creator_notified_at"
+    t.bigint "post_id"
+    t.index "lower((supporter_email)::text)", name: "index_supports_on_lower_supporter_email"
+    t.index ["campaign_channel_id"], name: "index_supports_on_campaign_channel_id"
+    t.index ["click_id"], name: "index_supports_on_click_id"
+    t.index ["link_campaign_id"], name: "index_supports_on_link_campaign_id"
+    t.index ["link_id"], name: "index_supports_on_link_id"
+    t.index ["post_id"], name: "index_supports_on_post_id"
+    t.index ["profile_id"], name: "index_supports_on_profile_id"
+    t.index ["stripe_checkout_session_id"], name: "index_supports_on_stripe_checkout_session_id", unique: true, where: "(stripe_checkout_session_id IS NOT NULL)"
+    t.index ["stripe_payment_intent_id"], name: "index_supports_on_stripe_payment_intent_id"
+    t.index ["support_page_id"], name: "index_supports_on_support_page_id"
+    t.index ["supporter_user_id"], name: "index_supports_on_supporter_user_id"
+    t.index ["user_id", "status", "paid_at"], name: "index_supports_on_user_id_and_status_and_paid_at"
+  end
+
+  create_table "tags", force: :cascade do |t|
+    t.string "name", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["name"], name: "index_tags_on_name", unique: true
+    t.index ["name"], name: "index_tags_on_name_trgm", opclass: :gin_trgm_ops, using: :gin
   end
 
   create_table "threat_detections", force: :cascade do |t|
@@ -343,6 +914,19 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.index ["detectable_type", "detectable_id", "status"], name: "idx_on_detectable_type_detectable_id_status_ac4e47f857"
     t.index ["detectable_type", "detectable_id"], name: "index_threat_detections_on_detectable"
     t.index ["status"], name: "index_threat_detections_on_status"
+  end
+
+  create_table "tracking_pixels", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "provider", null: false
+    t.string "pixel_id", null: false
+    t.string "name"
+    t.boolean "active", default: true, null: false
+    t.string "consent_mode", default: "skip_regulated", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["user_id", "provider", "pixel_id"], name: "index_tracking_pixels_on_user_id_and_provider_and_pixel_id", unique: true
+    t.index ["user_id"], name: "index_tracking_pixels_on_user_id"
   end
 
   create_table "usage_events", force: :cascade do |t|
@@ -390,35 +974,121 @@ ActiveRecord::Schema[7.2].define(version: 2026_07_29_022150) do
     t.string "last_country"
     t.datetime "last_seen_at"
     t.jsonb "signup_attribution"
+    t.jsonb "email_preferences", default: {}, null: false
+    t.datetime "last_weekly_results_at"
+    t.datetime "first_click_at"
+    t.datetime "getting_started_hidden_at"
+    t.string "onboarding", default: "creator", null: false
+    t.datetime "activity_email_due_at"
+    t.datetime "activity_emailed_at"
+    t.datetime "avatar_uploaded_at"
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["jti"], name: "index_users_on_jti", unique: true
     t.index ["last_seen_at"], name: "index_users_on_last_seen_at"
+    t.index ["onboarding"], name: "index_users_on_onboarding"
     t.index ["provider", "uid"], name: "index_users_on_provider_and_uid", unique: true
     t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true
   end
 
+  create_table "web_vital_buckets", force: :cascade do |t|
+    t.date "date", null: false
+    t.string "metric", null: false
+    t.string "page", null: false
+    t.string "device", null: false
+    t.integer "bucket", null: false
+    t.integer "count", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["date", "metric", "page", "device", "bucket"], name: "index_web_vital_buckets_once", unique: true
+  end
+
+  add_foreign_key "account_events", "users", on_delete: :nullify
+  add_foreign_key "api_keys", "users"
   add_foreign_key "api_requests", "plans"
   add_foreign_key "auth_events", "users"
+  add_foreign_key "blocks", "users", column: "blocked_id", on_delete: :cascade
+  add_foreign_key "blocks", "users", column: "blocker_id", on_delete: :cascade
   add_foreign_key "brand_pages", "brand_pages", column: "published_version_id"
   add_foreign_key "brand_pages", "users"
+  add_foreign_key "campaign_channels", "link_campaigns", on_delete: :cascade
+  add_foreign_key "campaign_spends", "campaign_channels", on_delete: :cascade
+  add_foreign_key "campaign_spends", "link_campaigns", on_delete: :cascade
   add_foreign_key "clicks", "links"
+  add_foreign_key "collection_posts", "collections", on_delete: :cascade
+  add_foreign_key "collection_posts", "posts", on_delete: :cascade
+  add_foreign_key "collections", "media_assets", column: "cover_media_asset_id", on_delete: :nullify
+  add_foreign_key "collections", "profiles", on_delete: :cascade
+  add_foreign_key "comments", "comments", column: "parent_id", on_delete: :cascade
+  add_foreign_key "comments", "posts", on_delete: :cascade
+  add_foreign_key "comments", "users", column: "removed_by_id", on_delete: :nullify
+  add_foreign_key "comments", "users", on_delete: :cascade
+  add_foreign_key "conversions", "campaign_channels", on_delete: :nullify
+  add_foreign_key "conversions", "clicks", on_delete: :nullify
+  add_foreign_key "conversions", "link_campaigns", on_delete: :nullify
+  add_foreign_key "conversions", "links", on_delete: :cascade
+  add_foreign_key "copilot_runs", "link_campaigns", on_delete: :nullify
+  add_foreign_key "copilot_runs", "users"
+  add_foreign_key "creator_accounts", "users"
   add_foreign_key "credit_wallets", "users"
+  add_foreign_key "custom_domains", "users"
+  add_foreign_key "follows", "profiles", on_delete: :cascade
+  add_foreign_key "follows", "users", column: "follower_id", on_delete: :cascade
+  add_foreign_key "idempotency_keys", "users", on_delete: :cascade
   add_foreign_key "link_campaigns", "users"
   add_foreign_key "link_destination_histories", "links"
   add_foreign_key "link_governance_logs", "links"
   add_foreign_key "link_governance_logs", "users"
   add_foreign_key "link_routing_rules", "links"
+  add_foreign_key "links", "campaign_channels", on_delete: :nullify
+  add_foreign_key "links", "custom_domains", on_delete: :nullify
   add_foreign_key "links", "link_campaigns"
   add_foreign_key "links", "users"
+  add_foreign_key "media_assets", "posts", on_delete: :nullify
+  add_foreign_key "media_assets", "users", on_delete: :cascade
+  add_foreign_key "membership_payments", "memberships", on_delete: :cascade
+  add_foreign_key "membership_tiers", "profiles", on_delete: :cascade
+  add_foreign_key "memberships", "membership_tiers", column: "tier_id", on_delete: :nullify
+  add_foreign_key "memberships", "posts", on_delete: :nullify
+  add_foreign_key "memberships", "profiles", on_delete: :cascade
+  add_foreign_key "memberships", "users", column: "member_user_id", on_delete: :cascade
+  add_foreign_key "notifications", "users", column: "actor_id", on_delete: :nullify
+  add_foreign_key "notifications", "users", column: "recipient_id", on_delete: :cascade
   add_foreign_key "page_views", "brand_pages"
+  add_foreign_key "pixel_attachments", "tracking_pixels", on_delete: :cascade
   add_foreign_key "plans", "subscriptions"
+  add_foreign_key "post_daily_stats", "posts", on_delete: :cascade
+  add_foreign_key "post_likes", "posts", on_delete: :cascade
+  add_foreign_key "post_likes", "users", on_delete: :cascade
+  add_foreign_key "post_saves", "posts", on_delete: :cascade
+  add_foreign_key "post_saves", "users", on_delete: :cascade
+  add_foreign_key "post_tags", "posts", on_delete: :cascade
+  add_foreign_key "post_tags", "tags", on_delete: :cascade
+  add_foreign_key "posts", "links", on_delete: :nullify
+  add_foreign_key "posts", "membership_tiers", column: "min_tier_id", on_delete: :nullify
+  add_foreign_key "posts", "profiles", on_delete: :cascade
+  add_foreign_key "posts", "users", on_delete: :cascade
   add_foreign_key "profile_links", "links"
   add_foreign_key "profile_links", "profiles"
+  add_foreign_key "profiles", "media_assets", column: "cover_media_asset_id", on_delete: :nullify
   add_foreign_key "profiles", "users"
   add_foreign_key "qr_codes", "links"
   add_foreign_key "qr_codes", "users"
+  add_foreign_key "reports", "users", column: "reporter_id", on_delete: :nullify
+  add_foreign_key "reports", "users", column: "resolved_by_id", on_delete: :nullify
   add_foreign_key "resources", "brand_pages", column: "page_id"
+  add_foreign_key "sign_in_links", "users", on_delete: :cascade
   add_foreign_key "subscriptions", "users"
+  add_foreign_key "support_pages", "profiles", on_delete: :cascade
+  add_foreign_key "supports", "campaign_channels", on_delete: :nullify
+  add_foreign_key "supports", "clicks", on_delete: :nullify
+  add_foreign_key "supports", "link_campaigns", on_delete: :nullify
+  add_foreign_key "supports", "links", on_delete: :nullify
+  add_foreign_key "supports", "posts", on_delete: :nullify
+  add_foreign_key "supports", "profiles", on_delete: :cascade
+  add_foreign_key "supports", "support_pages", on_delete: :cascade
+  add_foreign_key "supports", "users"
+  add_foreign_key "supports", "users", column: "supporter_user_id", on_delete: :nullify
+  add_foreign_key "tracking_pixels", "users"
   add_foreign_key "usage_events", "users"
   add_foreign_key "usage_feedbacks", "users"
 end

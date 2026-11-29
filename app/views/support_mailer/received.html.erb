@@ -1,0 +1,29 @@
+<h1><%= @support.display_name %> supported you</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  <strong><%= @support.display_name %></strong> just gave you <strong><%= @what %></strong>.
+</p>
+
+<% if @support.message.present? %>
+  <p style="margin: 0 0 16px; padding: 12px 16px; background: #f4f4f7; border-radius: 8px; color: #333333; line-height: 1.6;">
+    “<%= @support.message %>”
+  </p>
+<% end %>
+
+<% if @source[:kind] != "direct" %>
+  <p style="color: #51545e;">They came from <strong><%= @source[:label] %></strong>.</p>
+<% end %>
+
+<% if @support.is_private? %>
+  <p style="color: #51545e;">They asked to stay private, so your page shows them as “Someone”.</p>
+<% end %>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/earnings" class="button">Say thank you</a>
+</p>
+
+<p style="color: #8a8f98; font-size: 12px;">
+  A reply shows under their message on your page. You can turn these emails off in Settings → Billing → Emails.
+</p>

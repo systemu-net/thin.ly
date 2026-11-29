@@ -1,0 +1,22 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ThinlyCreateCustomerDomainTenants",
+      "Effect": "Allow",
+      "Action": "cloudfront:CreateDistributionTenant",
+      "Resource": "*"
+    },
+    {
+      "Sid": "ThinlyManageCustomerDomainTenants",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetDistributionTenant",
+        "cloudfront:UpdateDistributionTenant",
+        "cloudfront:DeleteDistributionTenant",
+        "cloudfront:GetManagedCertificateDetails"
+      ],
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:distribution-tenant/*"
+    }
+  ]
+}

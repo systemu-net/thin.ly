@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Redirecting… · thin.ly</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <noscript><meta http-equiv="refresh" content="0;url=<%= @destination %>"></noscript>
+  <style>
+    :root { color-scheme: light dark; --bg: #f4f5f1; --ink: #15151b; --ink-3: #6a6a78; --card: #ffffff; --line: #e5e7e0; --brand: #7c3aed; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0b0b0f; --ink: #f4f4f5; --ink-3: #a1a1aa; --card: #18181b; --line: #27272a; } }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+           background: var(--bg); color: var(--ink);
+           font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .card { width: 100%; max-width: 420px; text-align: center; }
+    .spinner { width: 28px; height: 28px; margin: 0 auto 18px; border-radius: 50%;
+               border: 3px solid var(--line); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+    h1 { margin: 0 0 6px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+    p { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-3); }
+    a { color: inherit; }
+    .host { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+    .consent { display: none; margin-top: 22px; padding: 18px; text-align: left; background: var(--card);
+               border: 1px solid var(--line); border-radius: 16px; }
+    .consent h2 { margin: 0 0 6px; font-size: 14.5px; font-weight: 600; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    button { flex: 1 1 140px; padding: 10px 14px; font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+             border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+    button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+    button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+    .fine { margin-top: 18px; font-size: 11.5px; }
+    body.asking .spinner { display: none; }
+    body.asking .consent { display: block; }
+  </style>
+</head>
+<body data-destination="<%= @destination %>"
+      data-fire="<%= @bridge.fire.to_json %>"
+      data-ask="<%= @bridge.ask.to_json %>">
+  <main class="card">
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>Taking you to <span class="host"><%= @destination_host || "your destination" %></span></h1>
+    <p id="status" role="status">One moment…</p>
+
+    <section class="consent" aria-labelledby="consent-title">
+      <h2 id="consent-title">One question before you go</h2>
+      <p>The person who shared this link would like to use marketing cookies, so they can show you related
+         ads later. This is optional and does not change where the link takes you.</p>
+      <div class="actions">
+        <button type="button" id="decline" class="primary">Continue without</button>
+        <button type="button" id="allow">Allow and continue</button>
+      </div>
+    </section>
+
+    <p class="fine">Not moving? <a id="manual" href="<%= @destination %>" rel="noreferrer">Continue to the site</a>.</p>
+  </main>
+
+  <script>
+    (function () {
+      var body = document.body;
+      var destination = body.dataset.destination;
+      var fire = JSON.parse(body.dataset.fire || "[]");
+      var ask = JSON.parse(body.dataset.ask || "[]");
+      var left = false;
+
+      // Belt and braces: the server only renders this page for http(s)
+      // destinations, and the page refuses to navigate anywhere else.
+      var web = /^https?:\/\//i.test(destination);
+
+      function leave() {
+        if (left || !web) return;
+        left = true;
+        window.location.replace(destination);
+      }
+
+      function load(src, done) {
+        var s = document.createElement("script");
+        s.async = true;
+        s.src = src;
+        s.onload = s.onerror = function () { if (done) done(); };
+        document.head.appendChild(s);
+        return s;
+      }
+
+      // Each loader is the vendor's own published snippet, reduced to: load the
+      // library, initialise it with the id, record one page view.
+      var loaders = {
+        meta: function (id, done) {
+          var n = window.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+          if (!window._fbq) window._fbq = n;
+          n.push = n; n.loaded = true; n.version = "2.0"; n.queue = [];
+          load("https://connect.facebook.net/en_US/fbevents.js", done);
+          window.fbq("init", id);
+          window.fbq("track", "PageView");
+        },
+        google_ads: function (id, done) { gtag(id, done); },
+        ga4: function (id, done) { gtag(id, done); },
+        gtm: function (id, done) {
+          window.dataLayer = window.dataLayer || [];
+          window.dataLayer.push({ "gtm.start": new Date().getTime(), event: "gtm.js" });
+          load("https://www.googletagmanager.com/gtm.js?id=" + encodeURIComponent(id), done);
+        },
+        linkedin: function (id, done) {
+          window._linkedin_partner_id = id;
+          window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
+          window._linkedin_data_partner_ids.push(id);
+          if (!window.lintrk) { window.lintrk = function (a, b) { window.lintrk.q.push([a, b]); }; window.lintrk.q = []; }
+          load("https://snap.licdn.com/li.lms-analytics/insight.min.js", done);
+        },
+        tiktok: function (id, done) {
+          var t = "ttq";
+          window.TiktokAnalyticsObject = t;
+          var ttq = window[t] = window[t] || [];
+          ttq.methods = ["page", "track", "identify", "instances", "debug", "on", "off", "once", "ready", "alias", "group", "enableCookie", "disableCookie"];
+          ttq.setAndDefer = function (obj, method) { obj[method] = function () { obj.push([method].concat(Array.prototype.slice.call(arguments, 0))); }; };
+          for (var i = 0; i < ttq.methods.length; i++) ttq.setAndDefer(ttq, ttq.methods[i]);
+          ttq._i = ttq._i || {}; ttq._i[id] = []; ttq._i[id]._u = "https://analytics.tiktok.com/i18n/pixel/events.js";
+          ttq._t = ttq._t || {}; ttq._t[id] = +new Date();
+          ttq._o = ttq._o || {}; ttq._o[id] = {};
+          load("https://analytics.tiktok.com/i18n/pixel/events.js?sdkid=" + encodeURIComponent(id) + "&lib=" + t, done);
+          ttq.page();
+        },
+        x: function (id, done) {
+          var s = window.twq = function () { s.exe ? s.exe.apply(s, arguments) : s.queue.push(arguments); };
+          s.version = "1.1"; s.queue = [];
+          load("https://static.ads-twitter.com/uwt.js", done);
+          window.twq("config", id);
+        },
+        pinterest: function (id, done) {
+          window.pintrk = function () { window.pintrk.queue.push(Array.prototype.slice.call(arguments)); };
+          window.pintrk.queue = []; window.pintrk.version = "3.0";
+          load("https://s.pinimg.com/ct/core.js", done);
+          window.pintrk("load", id);
+          window.pintrk("page");
+        },
+        reddit: function (id, done) {
+          var p = window.rdt = function () { p.sendEvent ? p.sendEvent.apply(p, arguments) : p.callQueue.push(arguments); };
+          p.callQueue = [];
+          load("https://www.redditstatic.com/ads/pixel.js", done);
+          window.rdt("init", id);
+          window.rdt("track", "PageVisit");
+        },
+        snapchat: function (id, done) {
+          var a = window.snaptr = function () { a.handleRequest ? a.handleRequest.apply(a, arguments) : a.queue.push(arguments); };
+          a.queue = [];
+          load("https://sc-static.net/scevent.min.js", done);
+          window.snaptr("init", id);
+          window.snaptr("track", "PAGE_VIEW");
+        },
+        bing: function (id, done) {
+          window.uetq = window.uetq || [];
+          load("https://bat.bing.com/bat.js", function () {
+            try {
+              var options = { ti: id, enableAutoSpaTracking: true };
+              options.q = window.uetq;
+              window.uetq = new window.UET(options);
+              window.uetq.push("pageLoad");
+            } catch (e) { /* library blocked */ }
+            if (done) done();
+          });
+        }
+      };
+
+      var gtagLoaded = false;
+      function gtag(id, done) {
+        window.dataLayer = window.dataLayer || [];
+        window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
+        if (!gtagLoaded) {
+          gtagLoaded = true;
+          window.gtag("js", new Date());
+          load("https://www.googletagmanager.com/gtag/js?id=" + encodeURIComponent(id), done);
+        } else if (done) { done(); }
+        window.gtag("config", id);
+      }
+
+      // Load a set of pixels, then go — as soon as every library has answered
+      // and had a beat to send its hit, or after a hard ceiling, whichever is
+      // first. A blocked or slow pixel never strands the visitor.
+      function run(pixels) {
+        var pending = pixels.length;
+        if (!pending) return leave();
+
+        var ceiling = setTimeout(leave, 1800);
+        function one() {
+          pending -= 1;
+          if (pending <= 0) { clearTimeout(ceiling); setTimeout(leave, 350); }
+        }
+        pixels.forEach(function (pixel) {
+          var loader = loaders[pixel.p];
+          if (!loader) return one();
+          try { loader(pixel.id, one); } catch (e) { one(); }
+        });
+      }
+
+      if (!ask.length) return run(fire);
+
+      // Consent-regulated visitor: nothing in `ask` loads unless they say yes.
+      body.classList.add("asking");
+      document.getElementById("status").textContent = "";
+      var seconds = 15;
+      var countdown = setInterval(function () {
+        seconds -= 1;
+        if (seconds <= 0) { clearInterval(countdown); run(fire); }
+      }, 1000);
+      document.getElementById("decline").addEventListener("click", function () { clearInterval(countdown); run(fire); });
+      document.getElementById("allow").addEventListener("click", function () { clearInterval(countdown); run(fire.concat(ask)); });
+    })();
+  </script>
+</body>
+</html>

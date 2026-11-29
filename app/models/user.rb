@@ -2,32 +2,41 @@
 #
 # Table name: users
 #
-#  id                     :bigint           not null, primary key
-#  avatar                 :string
-#  email                  :string           default(""), not null
-#  encrypted_password     :string           default(""), not null
-#  jti                    :string           not null
-#  last_country           :string
-#  last_seen_at           :datetime
-#  provider               :string
-#  remember_created_at    :datetime
-#  reset_password_sent_at :datetime
-#  reset_password_token   :string
-#  role                   :string           default("member"), not null
-#  signup_attribution     :jsonb
-#  terms_accepted         :boolean          default(FALSE), not null
-#  terms_accepted_at      :datetime
-#  terms_accepted_version :string
-#  uid                    :string
-#  created_at             :datetime         not null
-#  updated_at             :datetime         not null
-#  stripe_id              :string
+#  id                        :bigint           not null, primary key
+#  activity_email_due_at     :datetime
+#  activity_emailed_at       :datetime
+#  avatar                    :string
+#  avatar_uploaded_at        :datetime
+#  email                     :string           default(""), not null
+#  email_preferences         :jsonb            not null
+#  encrypted_password        :string           default(""), not null
+#  first_click_at            :datetime
+#  getting_started_hidden_at :datetime
+#  jti                       :string           not null
+#  last_country              :string
+#  last_seen_at              :datetime
+#  last_weekly_results_at    :datetime
+#  onboarding                :string           default("creator"), not null
+#  provider                  :string
+#  remember_created_at       :datetime
+#  reset_password_sent_at    :datetime
+#  reset_password_token      :string
+#  role                      :string           default("member"), not null
+#  signup_attribution        :jsonb
+#  terms_accepted            :boolean          default(FALSE), not null
+#  terms_accepted_at         :datetime
+#  terms_accepted_version    :string
+#  uid                       :string
+#  created_at                :datetime         not null
+#  updated_at                :datetime         not null
+#  stripe_id                 :string
 #
 # Indexes
 #
 #  index_users_on_email                 (email) UNIQUE
 #  index_users_on_jti                   (jti) UNIQUE
 #  index_users_on_last_seen_at          (last_seen_at)
+#  index_users_on_onboarding            (onboarding)
 #  index_users_on_provider_and_uid      (provider,uid) UNIQUE
 #  index_users_on_reset_password_token  (reset_password_token) UNIQUE
 #
@@ -49,6 +58,40 @@ class User < ApplicationRecord
   has_many :credit_wallets, dependent: :destroy
   has_many :usage_events, dependent: :destroy
   has_one :profile, dependent: :destroy
+  has_many :tracking_pixels, dependent: :destroy
+  # Own domains for short links (go.yourbrand.com) — CUSTOM_DOMAINS.md.
+  has_many :custom_domains, dependent: :destroy
+  has_many :api_keys, dependent: :destroy
+  has_many :copilot_runs, dependent: :delete_all
+  # thin.ly Support. The profile above already takes its support page (and that
+  # page's supports) with it; these two cover the rows that hang off the user.
+  has_one :creator_account, dependent: :destroy
+  has_many :supports, dependent: :delete_all
+
+  # Creator pages, phase 1 (CREATOR_PAGES.md). What this person gave other
+  # creators while signed in; the rows stay with the creator who received them.
+  has_many :supports_given, class_name: "Support", foreign_key: :supporter_user_id,
+                            inverse_of: :supporter_user, dependent: :nullify
+  has_many :sign_in_links, dependent: :delete_all
+  has_many :notifications, foreign_key: :recipient_id, inverse_of: :recipient, dependent: :delete_all
+  has_many :blocks_made, class_name: "Block", foreign_key: :blocker_id, inverse_of: :blocker, dependent: :delete_all
+  has_many :blocks_received, class_name: "Block", foreign_key: :blocked_id, inverse_of: :blocked, dependent: :delete_all
+  has_many :reports_made, class_name: "Report", foreign_key: :reporter_id, inverse_of: :reporter, dependent: :nullify
+  # Each photo removes its files from storage when it goes.
+  has_many :media_assets, dependent: :destroy
+  # Creator pages, phase 3: memberships this person holds with creators. The
+  # subscriptions themselves live on each creator's Stripe account.
+  has_many :memberships_held, class_name: "Membership", foreign_key: :member_user_id,
+                              inverse_of: :member, dependent: :destroy
+  # Phase 4: the pages they follow, the posts they liked and saved, and what
+  # they wrote. All go with the account; SocialCounts puts the counts right.
+  has_many :follows, foreign_key: :follower_id, inverse_of: :follower, dependent: :delete_all
+  has_many :post_likes, dependent: :delete_all
+  # (Rails would singularize "saves" to "safe".)
+  has_many :post_saves, class_name: "PostSave", dependent: :delete_all
+  has_many :comments, dependent: :delete_all
+  before_destroy :forget_social_activity, prepend: true
+  after_commit :settle_social_counts, on: :destroy
 
   # These three have a foreign key to users but had no association here, so
   # `user.destroy` died on a PG::ForeignKeyViolation instead of cleaning up —
@@ -66,6 +109,9 @@ class User < ApplicationRecord
   has_many :auth_events, dependent: :nullify
   has_many :link_governance_logs, dependent: :nullify
   has_many :usage_feedbacks, dependent: :destroy
+  # Revenue history outlives the person (the FK nullifies too): last month's
+  # churn must not shrink because the customer later deleted their account.
+  has_many :account_events, dependent: :nullify
 
   mount_uploader :avatar, AvatarUploader
 
@@ -101,6 +147,24 @@ class User < ApplicationRecord
             acceptance: { accept: true, message: "must be accepted" },
             on: :create
 
+  # "creator": the link product and a public page (everyone before phase 1).
+  # "fan": signed up from a creator's page to support, follow or report. A fan
+  # has a private profile and no links, campaign or Stripe customer, and is
+  # left out of the sales lists, until they choose to make a page
+  # (#become_creator!). CREATOR_PAGES.md, phase 1.
+  ONBOARDINGS = %w[creator fan].freeze
+  validates :onboarding, inclusion: { in: ONBOARDINGS }
+  scope :creators, -> { where.not(onboarding: "fan") }
+
+  # The name someone gave when signing up (Google's, or typed). Used once, for
+  # the profile's display name.
+  attr_accessor :signup_name
+  # The @name they claimed before signing up (the homepage's "claim your page"
+  # box). Optional, and used once: see #create_default_profile.
+  attr_accessor :signup_handle
+
+  def fan? = onboarding == "fan"
+
   GOOGLE_PROVIDER = "google_oauth2".freeze
   # Bump this when the Terms of Service / Privacy Policy / User Policy change.
   # Stored on the user record so we have an audit trail of which version each
@@ -109,7 +173,10 @@ class User < ApplicationRecord
 
   # Find or create a user from a verified Google ID token payload.
   # Auto-links by email only when Google asserts the email is verified.
-  def self.from_google(payload, terms_accepted: nil)
+  # `onboarding:` and `handle:` (the @name they claimed) only shape a NEW
+  # account ("fan" when they signed up from a creator's page); an existing
+  # account keeps what it is, page address included.
+  def self.from_google(payload, terms_accepted: nil, onboarding: nil, handle: nil)
     return nil unless payload && payload["email_verified"]
 
     uid = payload["sub"].to_s
@@ -126,14 +193,43 @@ class User < ApplicationRecord
         uid: uid,
         email: email,
         password: Devise.friendly_token[0, 20],
-        terms_accepted: ActiveModel::Type::Boolean.new.cast(terms_accepted) || false
+        terms_accepted: ActiveModel::Type::Boolean.new.cast(terms_accepted) || false,
+        onboarding: onboarding.to_s == "fan" ? "fan" : "creator",
+        signup_name: payload["name"].to_s.squish.first(60).presence,
+        signup_handle: handle
       )
     end
   end
 
+  # A fan decides to make their own page: everything a creator gets at signup,
+  # now. Stripe first and outside the transaction (the same reasoning as
+  # #create_stripe_customer): if Stripe fails, nothing here has changed.
+  def become_creator!
+    return self unless fan?
+
+    # Kept even if the rest fails: a retry reuses the same customer.
+    update_column(:stripe_id, Stripe::Customer.create(email: email).id) if stripe_id.blank?
+    transaction do
+      self.onboarding = "creator"
+      save!
+      subscriptions.where(customer_id: nil).update_all(customer_id: stripe_id) if stripe_id.present?
+      create_default_campaign
+      if profile
+        profile.update!(privacy: profile.privacy.to_h.merge("is_public" => true))
+      else
+        create_default_profile
+      end
+    end
+    send_created_email
+    FirstWeek.welcome!(self)
+    self
+  end
+
   # Application roles. `member` is the default; `admin` unlocks staff-only
-  # surfaces (SPEC §6 — replaces the hard-coded jbuilder role).
-  ROLES = %w[member admin].freeze
+  # surfaces (SPEC §6 — replaces the hard-coded jbuilder role). `sales` is a
+  # member of the sales team: it opens the sales cockpit and nothing else that
+  # an admin can see. Assigned from the console: `user.update!(role: "sales")`.
+  ROLES = %w[member sales admin].freeze
 
   def admin?
     role == "admin"
@@ -141,6 +237,20 @@ class User < ApplicationRecord
 
   def member?
     role == "member"
+  end
+
+  def sales?
+    role == "sales"
+  end
+
+  # Sales and admins work the cockpit.
+  def staff?
+    admin? || sales?
+  end
+
+  # The thin.ly (link product) subscription; LevelCode Cloud keeps its own.
+  def thinly_subscription
+    subscriptions.find { |subscription| subscription.product == RevenueLedger::PRODUCT }
   end
 
   def retrieve_stripe_customer
@@ -166,8 +276,21 @@ class User < ApplicationRecord
 
   private
 
+  # Before the rows go: the notices that quote what they wrote, and which of
+  # everyone else's posts and pages they counted on — re-counted once the
+  # account is gone.
+  def forget_social_activity
+    SocialNotices.forget_user!(self)
+    @social_touched = SocialCounts.touched_by(self)
+  end
+
+  def settle_social_counts
+    SocialCounts.refresh!(**@social_touched) if @social_touched
+  end
+
   def create_stripe_customer
-    return if stripe_id.present?
+    # A fan buys nothing from thin.ly; the customer is made if they become a creator.
+    return if fan? || stripe_id.present?
 
     customer = Stripe::Customer.create(email: email)
     self.stripe_id = customer.id
@@ -210,6 +333,8 @@ class User < ApplicationRecord
   end
 
   def create_default_campaign
+    return if fan?
+
     link_campaigns.find_or_create_by!(default: true) do |campaign|
       campaign.name = "Default"
       campaign.description = "Default campaign"
@@ -217,13 +342,38 @@ class User < ApplicationRecord
     end
   end
 
-  # Give every new user a public profile with a unique, non-reserved handle
-  # derived from their email local-part. The owner can rename it later.
+  # Give every new user a public profile with a unique, non-reserved handle:
+  # the one they claimed before signing up if they can still have it,
+  # otherwise one derived from their email local-part. The owner can rename
+  # it later.
   def create_default_profile
     return if profile.present?
 
     base = email.to_s.split("@").first.presence || "user#{id}"
-    create_profile!(handle: Profile.generate_unique_handle(base), display_name: base)
+    name = signup_name.presence || base
+    if fan?
+      # Private, and a handle with a short random tail, so a fan never takes a
+      # name a creator may want (a claimed one included). They can rename it
+      # when they make a page.
+      handle = Profile.generate_unique_handle("#{base.downcase.gsub(/[^a-z0-9_.-]/, '').first(20)}-#{SecureRandom.alphanumeric(4).downcase}")
+      create_profile!(handle: handle, display_name: name, privacy: Profile::DEFAULT_PRIVACY.merge("is_public" => false))
+    else
+      create_claimed_profile(name) ||
+        create_profile!(handle: Profile.generate_unique_handle(base), display_name: name)
+    end
+  end
+
+  # The profile at the handle they claimed, checked like a rename (Profile's
+  # validations), or nil. Taken since they checked, reserved or malformed,
+  # or lost to someone signing up with the same name at the same moment (the
+  # unique index): the generated handle is used instead, without a word,
+  # because a claim must never be the reason a sign-up fails.
+  def create_claimed_profile(name)
+    return nil unless signup_handle.is_a?(String) && signup_handle.present?
+
+    create_profile!(handle: signup_handle, display_name: name)
+  rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
+    nil
   end
 
   def stamp_terms_acceptance

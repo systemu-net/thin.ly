@@ -1,0 +1,15 @@
+<h1>Your payment didn't go through</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  We couldn't charge <strong><%= @amount %></strong> for your thin.ly <%= @plan_label %> plan.
+  It happens to everyone: a card expires, a bank flags a payment, a card gets replaced.
+</p>
+
+<p>
+  <strong>Nothing has stopped.</strong> Your links, QR codes and page keep working while you sort it out.
+  <% if @next_attempt %>We'll try the card again on <%= @next_attempt.strftime("%B %-d") %>.<% end %>
+</p>
+
+<%= render "fix" %>

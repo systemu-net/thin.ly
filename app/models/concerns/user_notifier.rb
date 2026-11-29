@@ -24,7 +24,11 @@ module UserNotifier
     after_commit :send_created_email, on: :create
   end
 
+  # A fan is not a new customer: the team hears about them when they make a
+  # page (User#become_creator! sends it then).
   def send_created_email
+    return if fan?
+
     UserNotificationWorker.perform_in(NOTIFY_DELAY, id)
   end
 end

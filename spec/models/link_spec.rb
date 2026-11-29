@@ -20,14 +20,19 @@
 #  scan_failures        :integer          default(0)
 #  state                :string           default("active"), not null
 #  title                :string
+#  variant              :string
 #  created_at           :datetime         not null
 #  updated_at           :datetime         not null
+#  campaign_channel_id  :bigint
+#  custom_domain_id     :bigint
 #  link_campaign_id     :bigint
 #  user_id              :bigint           not null
 #
 # Indexes
 #
 #  index_links_on_activates_at                 (activates_at)
+#  index_links_on_campaign_channel_id          (campaign_channel_id)
+#  index_links_on_custom_domain_id             (custom_domain_id)
 #  index_links_on_expires_at                   (expires_at)
 #  index_links_on_is_safe                      (is_safe)
 #  index_links_on_is_safe_and_last_scanned_at  (is_safe,last_scanned_at)
@@ -40,6 +45,8 @@
 #
 # Foreign Keys
 #
+#  fk_rails_...  (campaign_channel_id => campaign_channels.id) ON DELETE => nullify
+#  fk_rails_...  (custom_domain_id => custom_domains.id) ON DELETE => nullify
 #  fk_rails_...  (link_campaign_id => link_campaigns.id)
 #  fk_rails_...  (user_id => users.id)
 #

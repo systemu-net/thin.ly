@@ -1,0 +1,17 @@
+<h1>Urgent report: <%= @report.reason.tr("_", " ") %></h1>
+
+<p><strong><%= @subject_label %></strong> was reported <%= @report.reporter ? "by a signed-in person" : "anonymously" %>.</p>
+
+<% if @report.details.present? %>
+  <p style="margin: 0 0 16px; padding: 12px 16px; background: #f4f4f7; border-radius: 8px; color: #333333; line-height: 1.6;">
+    <%= @report.details %>
+  </p>
+<% end %>
+
+<% if @report.reason == "child_safety" %>
+  <p><strong>Follow the child-safety runbook now</strong>: don’t download or forward the content; preserve it, restrict the page, and report to NCMEC’s CyberTipline.</p>
+<% end %>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/admin/reports" class="button">Open the reports queue</a>
+</p>

@@ -1,0 +1,22 @@
+<h1><%= @notices.size == 1 ? "#{@items.first[:who]} #{@items.first[:what]}" : "New on your thin.ly" %></h1>
+
+<p>Hi <%= @name %>, here's what people said.</p>
+
+<% @items.each do |item| %>
+  <p style="margin: 0 0 6px;"><strong><%= item[:who] %></strong> <%= item[:what] %>:</p>
+  <p style="margin: 0 0 8px; padding: 12px 16px; background: #f4f4f7; border-radius: 8px; color: #333333; line-height: 1.6;"><%= item[:excerpt] %></p>
+  <p style="margin: 0 0 20px;"><a href="<%= item[:href] %>">Reply</a></p>
+<% end %>
+
+<% if @more.positive? %>
+  <p>And <%= @more %> more on thin.ly.</p>
+<% end %>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @items.first[:href] %>" class="button">Open thin.ly</a>
+</p>
+
+<p style="color: #8a8f98; font-size: 12px;">
+  You get this when someone comments on your posts or replies to you, at most once an hour.
+  <a href="<%= @stop_url %>" style="color: #8a8f98;">Stop these emails</a>.
+</p>

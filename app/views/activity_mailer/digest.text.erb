@@ -1,0 +1,16 @@
+<%= @notices.size == 1 ? "#{@items.first[:who]} #{@items.first[:what]}" : "New on your thin.ly" %>
+
+Hi <%= @name %>, here's what people said.
+<% @items.each do |item| %>
+
+<%= item[:who] %> <%= item[:what] %>:
+"<%= item[:excerpt] %>"
+Reply: <%= item[:href] %>
+<% end %>
+<% if @more.positive? %>
+
+And <%= @more %> more on thin.ly.
+<% end %>
+
+You get this when someone comments on your posts or replies to you, at most once an hour.
+Stop these emails: <%= @stop_url %>

@@ -215,11 +215,14 @@ RSpec.describe "Api::V1::Checkouts", type: :request do
         expect(body["change_type"]).to eq("downgraded")
       end
 
-      it "calls Stripe::Subscription.update without proration" do
+      # A downgrade used to swap the price with no credit at all while the page
+      # promised "end of billing period": the customer lost the bigger plan at
+      # once and kept paying for it. Now Stripe credits the unused part.
+      it "credits the unused part of the old plan" do
         expect(Stripe::Subscription).to receive(:update).with(
           "sub_existing",
           hash_including(
-            proration_behavior: "none",
+            proration_behavior: "create_prorations",
             payment_behavior: "allow_incomplete",
             items: [ hash_including(price: creator_price_id) ]
           )
@@ -228,11 +231,11 @@ RSpec.describe "Api::V1::Checkouts", type: :request do
         post CHECKOUT_URL, params: { lookup_key: "creator_monthly" }
       end
 
-      it "includes a message about end-of-period changes" do
+      it "says so in plain words" do
         post CHECKOUT_URL, params: { lookup_key: "creator_monthly" }
 
         body = response.parsed_body
-        expect(body["message"]).to include("end of the current billing period")
+        expect(body["message"]).to eq("Your plan has changed. The unused part of your old plan is credited to your next invoice.")
       end
     end
 

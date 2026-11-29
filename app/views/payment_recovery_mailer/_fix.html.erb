@@ -1,0 +1,17 @@
+<p style="text-align: center; margin: 28px 0 10px;">
+  <a href="<%= @fix_url %>" class="button">Update my card</a>
+</p>
+<p style="text-align: center; font-size: 14px; color: #6b6e76;">Takes about a minute. We retry the payment as soon as the new card is saved.</p>
+
+<% if @invoice_url %>
+  <p style="font-size: 14px;">
+    Rather pay just this invoice now? <a href="<%= @invoice_url %>">Pay <%= @amount %> securely on Stripe</a>.
+  </p>
+<% end %>
+
+<hr class="divider">
+
+<p style="font-size: 14px; color: #a8aaaf;">
+  Questions, or something else going on? Reply to this email or write to
+  <a href="mailto:support@thin.ly" style="color: #a8aaaf;">support@thin.ly</a>. A person reads every message.
+</p>

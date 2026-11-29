@@ -1,0 +1,226 @@
+# Turns an uploaded original into what a creator page shows
+# (CREATOR_PAGES.md §9):
+#
+#   master      upright, ≤ 2560 px, every bit of metadata gone except the
+#               colour profile (EXIF — including GPS location — XMP, IPTC,
+#               comments)
+#   w320…w1440  WebP widths for `srcset`, made from the master
+#   grid        the 4:5 tile, cropped around the focal point (centre by default)
+#   placeholder a ~16 px blurred WebP as a data URI, shown while the rest loads
+#
+# Then the original is deleted: it is the only file that could still carry
+# the location a phone wrote into it.
+#
+# ImageMagick reads untrusted files here, so the reader is chosen from the
+# file's own first bytes (never its name or claimed type), and
+# config/initializers/mini_magick.rb caps size, memory and time.
+class MediaPipeline
+  class Unreadable < StandardError; end
+
+  MASTER_EDGE = 2560
+  MASTER_QUALITY = 90
+  QUALITY = 78
+  PLACEHOLDER_EDGE = 16
+  CACHE_FOREVER = "public, max-age=31536000, immutable".freeze
+  CACHE_PRIVATE = "private, max-age=3600".freeze
+
+  # First bytes → ImageMagick reader.
+  def self.sniff(path) = sniff_bytes(File.binread(path, 16))
+
+  # The same, for the first 16 bytes themselves (MediaImport looks before it
+  # has the whole file).
+  def self.sniff_bytes(bytes)
+    head = bytes.to_s.b
+    return "jpeg" if head.start_with?("\xFF\xD8\xFF".b)
+    return "png" if head.start_with?("\x89PNG\r\n\x1A\n".b)
+    return "gif" if head.start_with?("GIF87a", "GIF89a")
+    return "webp" if head.start_with?("RIFF") && head[8, 4] == "WEBP"
+    return "heic" if head[4, 4] == "ftyp" && %w[heic heix hevc hevx mif1 msf1 heif].include?(head[8, 4])
+
+    nil
+  end
+
+  def initialize(asset, storage: MediaStorage.backend, moderation: MediaModeration.current)
+    @asset = asset
+    @storage = storage
+    @moderation = moderation
+  end
+
+  def call
+    asset.update!(status: "processing", error: nil)
+    Dir.mktmpdir("media") do |dir|
+      source = File.join(dir, "source")
+      storage.download(asset.upload_key, to: source)
+      reader = self.class.sniff(source)
+      raise Unreadable, "This file isn't a photo we can read. Try a JPEG, PNG, WebP or HEIC." unless reader
+
+      master = File.join(dir, "master.webp")
+      make_master(source, reader, master)
+      width, height = dimensions(master)
+
+      variants = { "master" => { "path" => master, "width" => width, "height" => height } }
+      MediaAsset::WIDTHS.each do |target|
+        next if target > width && target != MediaAsset::WIDTHS.first
+
+        path = File.join(dir, "w#{target}.webp")
+        resize(master, path, target)
+        w, h = dimensions(path)
+        variants["w#{target}"] = { "path" => path, "width" => w, "height" => h }
+      end
+      grid = File.join(dir, "grid.webp")
+      make_grid(master, grid, width, height)
+      variants["grid"] = { "path" => grid, "width" => MediaAsset::GRID[0], "height" => MediaAsset::GRID[1] }
+
+      decision, labels = verdict_of(moderation.check(master))
+      stored = store(variants)
+      asset.update!(
+        status: decision == :hold ? "held" : "ready",
+        width: width, height: height,
+        variants: stored,
+        placeholder: placeholder(master),
+        dominant_color: dominant_color(master),
+        moderation: { "decision" => decision.to_s, "labels" => labels, "by" => moderation.class.name&.demodulize,
+                      "at" => Time.current.iso8601 }.compact,
+        processed_at: Time.current
+      )
+    end
+    storage.delete(asset.upload_key)
+    asset
+  rescue Unreadable, MiniMagick::Error, MiniMagick::Invalid => e
+    message = e.is_a?(Unreadable) ? e.message : "We couldn't process this photo. It may be damaged or too large."
+    Rails.logger.info("[media #{asset.id}] failed: #{e.class}: #{e.message.to_s.first(300)}")
+    asset.update!(status: "failed", error: message)
+    storage.delete(asset.upload_key)
+    asset
+  end
+
+  # A new grid tile around the photo's current focal point (the composer moved
+  # it), under a new name so no browser or CDN keeps showing the old cut.
+  def recrop!
+    master = asset.variants["master"]
+    raise ArgumentError, "This photo isn't ready yet." unless asset.ready? && master
+
+    Dir.mktmpdir("recrop") do |dir|
+      source = File.join(dir, "master.webp")
+      storage.download(master["key"], to: source)
+      grid = File.join(dir, "grid.webp")
+      make_grid(source, grid, master["width"], master["height"])
+
+      key = asset.variant_key("grid#{SecureRandom.alphanumeric(8).downcase}")
+      storage.upload(key, grid, content_type: "image/webp", cache_control: asset.private? ? CACHE_PRIVATE : CACHE_FOREVER)
+      old = asset.variants.dig("grid", "key")
+      tile_w, tile_h = MediaAsset::GRID
+      asset.update!(variants: asset.variants.merge("grid" => { "key" => key, "width" => tile_w, "height" => tile_h, "bytes" => File.size(grid) }))
+      storage.delete(old) if old && old != key
+    end
+    asset
+  end
+
+  private
+
+  attr_reader :asset, :storage, :moderation
+
+  def magick = ImageProcessing::MiniMagick
+
+  # A moderation answer is :ok or :hold, or { decision:, labels: } when the
+  # service says why.
+  def verdict_of(answer)
+    return [ answer[:decision], answer[:labels] ] if answer.is_a?(Hash)
+
+    [ answer, nil ]
+  end
+
+  # Upright, first frame only, at most MASTER_EDGE, colour profile kept and
+  # every other profile and comment dropped.
+  def make_master(source, reader, master)
+    magick.source(source)
+          .loader(loader: reader, page: 0)
+          .resize_to_limit(MASTER_EDGE, MASTER_EDGE)
+          .custom { |cmd| strip_metadata(cmd) }
+          .saver(quality: MASTER_QUALITY)
+          .convert("webp")
+          .call(destination: master)
+  end
+
+  def resize(master, path, width)
+    magick.source(master)
+          .loader(loader: "webp", auto_orient: false)
+          .resize_to_limit(width, nil)
+          .custom { |cmd| strip_metadata(cmd) }
+          .saver(quality: QUALITY)
+          .convert("webp")
+          .call(destination: path)
+  end
+
+  # The 4:5 tile, cut around the focal point (0..1 from the top-left; the
+  # composer sets it in phase 2, the centre until then).
+  def make_grid(master, path, width, height)
+    tile_w, tile_h = MediaAsset::GRID
+    scale = [ tile_w.to_f / width, tile_h.to_f / height ].max
+    scaled_w = (width * scale).ceil
+    scaled_h = (height * scale).ceil
+    # The latest focal point: the creator may have moved it while this ran.
+    crop = MediaAsset.where(id: asset.id).pick(:crop) || asset.crop
+    focal_x = crop.fetch("focal_x", 0.5).to_f.clamp(0.0, 1.0)
+    focal_y = crop.fetch("focal_y", 0.5).to_f.clamp(0.0, 1.0)
+    offset_x = (scaled_w * focal_x - tile_w / 2.0).round.clamp(0, scaled_w - tile_w)
+    offset_y = (scaled_h * focal_y - tile_h / 2.0).round.clamp(0, scaled_h - tile_h)
+
+    magick.source(master)
+          .loader(loader: "webp", auto_orient: false)
+          .resize("#{scaled_w}x#{scaled_h}!")
+          .crop("#{tile_w}x#{tile_h}+#{offset_x}+#{offset_y}")
+          .custom { |cmd| cmd.repage.+; strip_metadata(cmd) }
+          .saver(quality: QUALITY)
+          .convert("webp")
+          .call(destination: path)
+  end
+
+  def strip_metadata(cmd)
+    cmd.profile.+("!icc,*")
+    cmd.set("comment", "")
+  end
+
+  def dimensions(path)
+    output = MiniMagick.identify do |identify|
+      identify.ping
+      identify.format("%w %h")
+      identify << "webp:#{path}[0]"
+    end
+    output.split.map(&:to_i)
+  end
+
+  def placeholder(master)
+    Tempfile.create([ "placeholder", ".webp" ]) do |file|
+      magick.source(master)
+            .loader(loader: "webp", auto_orient: false)
+            .resize_to_limit(PLACEHOLDER_EDGE, PLACEHOLDER_EDGE)
+            .custom { |cmd| cmd.strip }
+            .saver(quality: 40)
+            .convert("webp")
+            .call(destination: file.path)
+      "data:image/webp;base64,#{Base64.strict_encode64(File.binread(file.path))}"
+    end
+  end
+
+  def dominant_color(master)
+    output = ImageProcessing::MiniMagick.convert_shim do |convert|
+      convert << "webp:#{master}"
+      convert.resize("1x1!")
+      convert.format("%[hex:p{0,0}]")
+      convert << "info:"
+    end
+    hex = output.to_s.strip.first(6)
+    hex.match?(/\A\h{6}\z/) ? "##{hex.downcase}" : nil
+  end
+
+  # Uploads every size under the asset's visibility and records what is there.
+  def store(variants)
+    cache = asset.private? ? CACHE_PRIVATE : CACHE_FOREVER
+    variants.to_h do |name, file|
+      key = asset.variant_key(name)
+      storage.upload(key, file["path"], content_type: "image/webp", cache_control: cache)
+      [ name, { "key" => key, "width" => file["width"], "height" => file["height"], "bytes" => File.size(file["path"]) } ]
+    end
+  end
+end

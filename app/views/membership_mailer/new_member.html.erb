@@ -1,0 +1,19 @@
+<h1><%= @headline %></h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p><strong><%= @member_name %></strong> is now a member at <strong><%= @price %></strong>.</p>
+
+<% if @membership.post %>
+  <p style="color: #51545e;">They joined from your post “<%= @membership.post.caption.to_s.squish.truncate(60).presence || "a photo post" %>”.</p>
+<% elsif @membership.link %>
+  <p style="color: #51545e;">They came from <strong>thin.ly/<%= @membership.link.lookup_code %></strong>.</p>
+<% end %>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/earnings/members" class="button">See your members</a>
+</p>
+
+<p style="color: #8a8f98; font-size: 12px;">
+  You can turn these emails off in Settings → Billing → Emails (New supporters).
+</p>

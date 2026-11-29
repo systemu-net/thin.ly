@@ -1,0 +1,84 @@
+# "Give $10, get $10": a customer shares their link (or their page's "Create
+# your own" link carries it); when someone who signed up through it makes their
+# first payment, both get $10 of credit on their thin.ly bill.
+#
+# The credit is a Stripe customer balance, so Stripe takes it off the next
+# invoice by itself — and a referrer still on Free keeps it for the day they
+# upgrade. Referred customers stay longer (about 18% less churn in published
+# research), which is the retention half of the loop.
+#
+# Guards: only a real first payment counts (not a signup), a person cannot refer
+# themselves, the thin.ly sales team's links are credited in the cockpit rather
+# than paid out, and one referrer earns at most 12 credits a year.
+module Referrals
+  CREDIT_CENTS = 1_000
+  YEARLY_CAP = 12
+  REWARDED = "referral.rewarded".freeze   # on the referrer
+  WELCOMED = "referral.welcome_credit".freeze # on the new customer
+
+  module_function
+
+  def link_for(user)
+    handle = user.profile&.handle
+    handle ? "#{SalesMessages.app_origin}/register?ref=#{handle.downcase}" : nil
+  end
+
+  def summary(user, now: Time.current)
+    handle = user.profile&.handle.to_s.downcase
+    # Creators who joined through them; a fan counts once they make a page.
+    referred = handle.present? ? User.creators.where("users.signup_attribution -> 'params' ->> 'ref' = ?", handle) : User.none
+    earned = AccountEvent.named(REWARDED).where(user: user)
+    this_year = earned.where(occurred_at: (now - 1.year)..now).count
+    {
+      # The sales team's own links are credited in the cockpit, not paid out.
+      link: user.staff? ? nil : link_for(user),
+      credit_cents: CREDIT_CENTS,
+      friends_signed_up: referred.count,
+      friends_paying: Subscription.paying.where(user_id: referred.select(:id)).distinct.count(:user_id),
+      earned_cents: earned.count * CREDIT_CENTS,
+      rewards_left_this_year: [ YEARLY_CAP - this_year, 0 ].max
+    }
+  end
+
+  # Called with the ledger line of a customer's first payment ("mrr.new").
+  def on_first_payment!(event, now: Time.current)
+    return unless event&.name == AccountEvent::MRR_NEW && event.user
+
+    customer = event.user
+    referrer = referrer_of(customer)
+    return unless referrer
+    return if AccountEvent.named(WELCOMED).where(user: customer).exists?
+
+    capped = AccountEvent.named(REWARDED).where(user: referrer, occurred_at: (now - 1.year)..now).count >= YEARLY_CAP
+    credit!(customer, "Welcome credit: you joined thin.ly through @#{referrer.profile.handle}")
+    AccountEvent.record!(user: customer, name: WELCOMED, properties: { referrer_id: referrer.id, credit_cents: CREDIT_CENTS })
+    ReferralMailer.with(user: customer, referrer: referrer).welcome_credit.deliver_later
+
+    return if capped
+
+    credit!(referrer, "Referral credit: @#{customer.profile&.handle || "a friend"} joined thin.ly")
+    AccountEvent.record!(user: referrer, name: REWARDED, properties: { referee_id: customer.id, credit_cents: CREDIT_CENTS })
+    ReferralMailer.with(user: referrer, friend: customer).rewarded.deliver_later
+  rescue Stripe::StripeError => e
+    Rails.logger.error("[Referrals] credit not applied for event #{event&.id}: #{e.class}: #{e.message}")
+  end
+
+  # A customer referrer, from the new customer's signup attribution. Staff are
+  # left out: their signups are credited to them in the sales cockpit instead.
+  def referrer_of(customer)
+    ref = SignupAttribution.ref_of(customer)
+    return nil if ref.blank?
+
+    profile = Profile.where("LOWER(handle) = ?", ref.downcase).includes(:user).first
+    referrer = profile&.user
+    return nil if referrer.nil? || referrer.id == customer.id || referrer.staff?
+
+    referrer
+  end
+
+  def credit!(user, description)
+    return if user.stripe_id.blank?
+
+    Stripe::Customer.create_balance_transaction(user.stripe_id, { amount: -CREDIT_CENTS, currency: "usd", description: description })
+  end
+end

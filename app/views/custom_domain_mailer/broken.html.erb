@@ -1,0 +1,28 @@
+<h1><%= @domain.hostname %> stopped pointing to thin.ly</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  thin.ly can no longer reach <strong><%= @domain.hostname %></strong>, so links shared with it
+  don't open right now. Usually the DNS record was changed or removed, or the domain's registration ran out.
+</p>
+
+<p>The fix is to put this record back at your DNS provider:</p>
+<table cellpadding="6" style="border-collapse: collapse; font-family: monospace; font-size: 13px; margin: 0 0 16px;">
+  <% @domain.dns_records.each do |record| %>
+    <tr>
+      <td style="border: 1px solid #e4e4e7;"><%= record[:type] %></td>
+      <td style="border: 1px solid #e4e4e7;"><%= record[:name] %></td>
+      <td style="border: 1px solid #e4e4e7;"><%= record[:value] %></td>
+    </tr>
+  <% end %>
+</table>
+
+<p>
+  Meanwhile thin.ly shows your links with their thin.ly address, and those keep working.
+  As soon as the record is back, <%= @domain.hostname %> works again — no need to do anything else.
+</p>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/settings/domain" class="button">Check it now</a>
+</p>

@@ -37,7 +37,7 @@ gem "turbo-rails"
 gem "tzinfo-data", platforms: %i[ windows jruby ]
 
 # Use Active Storage variants [https://guides.rubyonrails.org/active_storage_overview.html#transforming-images]
-# gem "image_processing", "~> 1.2"
+gem "image_processing", "~> 2.1.0"
 
 group :development, :test do
   gem "annotate", "~> 3.2"
@@ -77,3 +77,8 @@ gem "bcrypt", "3.1.21"
 gem "sidekiq-cron", "~> 2.4"
 
 gem "redis", "~> 6.0"
+
+gem "aws-sdk-cloudfront", "~> 1.157"
+
+# Checks each creator-page photo before anyone sees it (MediaModeration).
+gem "aws-sdk-rekognition", "~> 1.137"

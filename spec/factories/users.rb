@@ -2,32 +2,41 @@
 #
 # Table name: users
 #
-#  id                     :bigint           not null, primary key
-#  avatar                 :string
-#  email                  :string           default(""), not null
-#  encrypted_password     :string           default(""), not null
-#  jti                    :string           not null
-#  last_country           :string
-#  last_seen_at           :datetime
-#  provider               :string
-#  remember_created_at    :datetime
-#  reset_password_sent_at :datetime
-#  reset_password_token   :string
-#  role                   :string           default("member"), not null
-#  signup_attribution     :jsonb
-#  terms_accepted         :boolean          default(FALSE), not null
-#  terms_accepted_at      :datetime
-#  terms_accepted_version :string
-#  uid                    :string
-#  created_at             :datetime         not null
-#  updated_at             :datetime         not null
-#  stripe_id              :string
+#  id                        :bigint           not null, primary key
+#  activity_email_due_at     :datetime
+#  activity_emailed_at       :datetime
+#  avatar                    :string
+#  avatar_uploaded_at        :datetime
+#  email                     :string           default(""), not null
+#  email_preferences         :jsonb            not null
+#  encrypted_password        :string           default(""), not null
+#  first_click_at            :datetime
+#  getting_started_hidden_at :datetime
+#  jti                       :string           not null
+#  last_country              :string
+#  last_seen_at              :datetime
+#  last_weekly_results_at    :datetime
+#  onboarding                :string           default("creator"), not null
+#  provider                  :string
+#  remember_created_at       :datetime
+#  reset_password_sent_at    :datetime
+#  reset_password_token      :string
+#  role                      :string           default("member"), not null
+#  signup_attribution        :jsonb
+#  terms_accepted            :boolean          default(FALSE), not null
+#  terms_accepted_at         :datetime
+#  terms_accepted_version    :string
+#  uid                       :string
+#  created_at                :datetime         not null
+#  updated_at                :datetime         not null
+#  stripe_id                 :string
 #
 # Indexes
 #
 #  index_users_on_email                 (email) UNIQUE
 #  index_users_on_jti                   (jti) UNIQUE
 #  index_users_on_last_seen_at          (last_seen_at)
+#  index_users_on_onboarding            (onboarding)
 #  index_users_on_provider_and_uid      (provider,uid) UNIQUE
 #  index_users_on_reset_password_token  (reset_password_token) UNIQUE
 #

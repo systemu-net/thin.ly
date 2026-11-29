@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Member emails · thin.ly</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f6f5f1; --card: #ffffff; --ink: #1b1b1f; --muted: #6b6e76; --button: #1b1b1f; --button-ink: #ffffff; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #0c0c0e; --card: #18181b; --ink: #f4f4f5; --muted: #a1a1aa; --button: #f4f4f5; --button-ink: #18181b; } }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    main { width: min(440px, calc(100% - 32px)); background: var(--card); border-radius: 20px; padding: 32px 28px; box-shadow: 0 12px 40px rgba(0,0,0,.08); }
+    h1 { font-size: 22px; margin: 0 0 8px; letter-spacing: -0.01em; }
+    p { margin: 0 0 16px; color: var(--muted); }
+    button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 11px 22px; background: var(--button); color: var(--button-ink); cursor: pointer; }
+    .link { background: none; color: var(--ink); text-decoration: underline; padding: 0; font-weight: 500; }
+    .brand { font-weight: 700; margin-bottom: 20px; display: block; color: var(--ink); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="brand" href="<%= SalesMessages.app_origin %>">thin.ly</a>
+    <% creator = @membership && (@membership.profile.display_name.presence || "@#{@membership.profile.handle}") %>
+    <% case @state %>
+    <% when :invalid %>
+      <h1>This link doesn't work</h1>
+      <p>It may have been copied only in part. You can turn these emails on or off from Your creators in your thin.ly account.</p>
+    <% when :confirm %>
+      <h1>Stop emails about new posts?</h1>
+      <p>You'll stop getting an email for each new members-only post from <%= creator %>. Your membership doesn't change.</p>
+      <form method="post" action="/members/emails/<%= @token %>">
+        <input type="hidden" name="confirm" value="1">
+        <button type="submit">Stop these emails</button>
+      </form>
+    <% when :off %>
+      <h1>Done — no more post emails</h1>
+      <p>You won't get an email for new members-only posts from <%= creator %>. Your membership is unchanged.</p>
+      <form method="post" action="/members/emails/<%= @token %>">
+        <input type="hidden" name="resume" value="1">
+        <button type="submit" class="link">Changed your mind? Turn them back on</button>
+      </form>
+    <% when :on %>
+      <h1>Post emails are back on</h1>
+      <p>You'll hear about each new members-only post from <%= creator %>.</p>
+    <% end %>
+  </main>
+</body>
+</html>
