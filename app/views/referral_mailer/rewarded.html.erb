@@ -1,0 +1,17 @@
+<h1>You've earned <%= @credit %></h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  <strong><%= @friend_name %></strong> signed up through your link and just started a paid plan.
+  <%= @credit %> is now on your thin.ly account and comes off your next bill by itself.
+</p>
+
+<p>Your link keeps working — each friend who starts paying is another <%= @credit %> for both of you.</p>
+
+<% if @link %>
+  <p style="text-align: center; margin: 22px 0 10px;">
+    <a href="<%= @link %>" class="button">Your invite link</a>
+  </p>
+  <p style="text-align: center; font-size: 13px; color: #6b6e76;"><%= @link %></p>
+<% end %>

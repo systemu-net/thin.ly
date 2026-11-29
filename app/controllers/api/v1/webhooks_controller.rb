@@ -19,6 +19,16 @@ class Api::V1::WebhooksController < ApplicationController
 
     Rails.logger.info("[Stripe Webhook] Received: #{event.type} (#{event.id})")
 
+    # The hard guard (CREATOR_PAGES.md §10): an event from a creator's connected
+    # account carries `account`, and is never a thin.ly plan event. A member's
+    # subscription must never be read as a plan. Answer before claiming the
+    # event id: both endpoints share ProcessedStripeEvent, and a claim here
+    # would make the Connect endpoint skip it.
+    if event.respond_to?(:account) && event.account.present?
+      Rails.logger.warn("[Stripe Webhook] Ignored a connected-account event: #{event.type} (#{event.id}) from #{event.account}")
+      return head :ok
+    end
+
     begin
       # Claim idempotency up-front so that only one process handles a given Stripe event.
       ProcessedStripeEvent.mark_as_processed!(event.id, event.type)
@@ -95,8 +105,8 @@ class Api::V1::WebhooksController < ApplicationController
       handle_invoice_paid(obj)
 
     when "invoice.payment_failed"
-      # A payment attempt on an invoice failed.
-      handle_payment_failed(obj.customer, subscription_id: invoice_subscription_id(obj))
+      # A payment attempt on an invoice failed — start (or continue) recovery.
+      handle_invoice_payment_failed(obj)
 
     when "invoice.payment_action_required"
       # Customer needs to complete an action (e.g. 3D Secure authentication).
@@ -114,6 +124,12 @@ class Api::V1::WebhooksController < ApplicationController
     when "customer.subscription.trial_will_end"
       # Trial ends in ~3 days. Send a heads-up email.
       handle_trial_will_end(obj)
+
+    # ── Customer Events ──────────────────────────────────────────
+    when "customer.updated"
+      # A new default card saved in the billing portal: put it on a failing
+      # subscription too and retry the open invoice.
+      handle_customer_updated(obj)
 
     else
       Rails.logger.warn("[Stripe Webhook] Unhandled event type: #{event.type}")
@@ -175,6 +191,7 @@ class Api::V1::WebhooksController < ApplicationController
     end
 
     sync_subscription(subscription, stripe_subscription)
+    record_recovery(subscription, via: "invoice_paid")
 
     invoice_data = extract_invoice_data(invoice, stripe_subscription)
 
@@ -230,6 +247,7 @@ class Api::V1::WebhooksController < ApplicationController
     is_canceling = stripe_subscription.cancel_at_period_end
 
     sync_subscription(subscription, stripe_subscription)
+    record_recovery(subscription, via: "subscription_active") if subscription.status == "active"
 
     # Notify user when cancellation is scheduled or reactivated
     if !was_canceling && is_canceling
@@ -258,6 +276,8 @@ class Api::V1::WebhooksController < ApplicationController
       return
     end
 
+    previous_status = subscription.status
+    previous_plan = subscription.plan&.name
     subscription.update(
       status: "canceled",
       subscription_id: nil,
@@ -265,6 +285,8 @@ class Api::V1::WebhooksController < ApplicationController
       cancel_at_period_end: false
     )
     subscription.plan.update(Plan::DEFAULT_PLAN)
+    record_revenue(subscription, 0, previous_status, plan: previous_plan, details: stripe_subscription)
+    PaymentRecovery.stopped!(subscription)
 
     SubscriptionMailer.with(user: user).subscription_canceled.deliver_later
     Rails.logger.info("[Stripe Webhook] Subscription canceled for #{user.email}")
@@ -281,6 +303,49 @@ class Api::V1::WebhooksController < ApplicationController
 
     # TODO: send a trial-ending-soon email
     # SubscriptionMailer.with(user: user, trial_end: trial_end).trial_will_end.deliver_now
+  end
+
+  # ─── Failed-payment recovery ────────────────────────────────────
+
+  # A renewal failed. The first failure sends the first notice; Stripe's later
+  # retries only update what is owed and when it retries next (the day-3 and
+  # day-7 notes come from PaymentRecoveryReminderJob), so a customer is not
+  # sent a new alarm with every automatic retry.
+  def handle_invoice_payment_failed(invoice)
+    subscription_id = invoice_subscription_id(invoice)
+    return if skip_levelcode_id?(subscription_id, "payment_failed")
+
+    user = find_user_by_stripe_id(invoice.customer)
+    return unless user
+
+    subscription = (subscription_id.present? && user.subscriptions.find_by(subscription_id: subscription_id)) ||
+                   user.thinly_subscription
+    unless subscription
+      SubscriptionMailer.with(user: user).payment_failed.deliver_later
+      return
+    end
+
+    if PaymentRecovery.failed!(subscription, invoice)
+      PaymentRecoveryMailer.with(subscription: subscription).first_notice.deliver_later
+      Rails.logger.info("[Stripe Webhook] First failed-payment notice queued for #{user.email}")
+    end
+  end
+
+  def record_recovery(subscription, via:)
+    PaymentRecovery.recovered!(subscription, via: via)
+  rescue StandardError => e
+    Rails.logger.error("[Stripe Webhook] Payment recovery not recorded for subscription #{subscription&.id}: #{e.class}: #{e.message}")
+  end
+
+  def handle_customer_updated(customer)
+    user = User.find_by(stripe_id: RevenueLedger.read(customer, :id))
+    subscription = user&.thinly_subscription
+    return unless subscription&.past_due_since
+
+    payment_method = RevenueLedger.read(RevenueLedger.read(customer, :invoice_settings), :default_payment_method)
+    payment_method = RevenueLedger.read(payment_method, :id) || payment_method unless payment_method.is_a?(String)
+    result = PaymentRecovery.sync_card!(subscription, payment_method)
+    Rails.logger.info("[Stripe Webhook] New card for failing subscription #{subscription.id}: #{result.inspect}") if result
   end
 
   # ─── Shared Helpers ─────────────────────────────────────────────
@@ -372,6 +437,7 @@ class Api::V1::WebhooksController < ApplicationController
   def sync_subscription(subscription, stripe_subscription)
     item = stripe_subscription.items.data[0]
     stripe_plan = item.plan
+    previous_status = subscription.status
 
     # Fetch product metadata before opening the transaction so that a Stripe API
     # failure here does not roll back the subscription sync that follows.
@@ -396,20 +462,54 @@ class Api::V1::WebhooksController < ApplicationController
       )
 
       # Sync plan limits from Stripe product metadata
-      unless metadata.present?
+      if metadata.present?
+        subscription.plan.update!(
+          name: metadata["name"],
+          links: metadata["links"].to_i,
+          qr_codes: metadata["qr_codes"].to_i,
+          brand_pages: metadata["brand_pages"].to_i,
+          campaigns: metadata["campaigns"].to_i
+        )
+      elsif metadata
         # nil means the API call failed (already logged); empty hash means no metadata on the product
-        Rails.logger.error("[Stripe Webhook] No metadata on product: #{stripe_product}") if metadata
-        return
+        Rails.logger.error("[Stripe Webhook] No metadata on product: #{stripe_product}")
       end
-
-      subscription.plan.update!(
-        name: metadata["name"],
-        links: metadata["links"].to_i,
-        qr_codes: metadata["qr_codes"].to_i,
-        brand_pages: metadata["brand_pages"].to_i,
-        campaigns: metadata["campaigns"].to_i
-      )
     end
+
+    # Billing paused instead of a cancellation: no revenue until it resumes,
+    # which Stripe does on its own at `resumes_at`.
+    pause = RevenueLedger.read(stripe_subscription, :pause_collection)
+    resumes_at = RevenueLedger.read(pause, :resumes_at)
+    subscription.update_columns(paused_until: pause.present? && resumes_at ? Time.at(resumes_at) : nil)
+
+    monthly = RevenueLedger.stripe_item_monthly_cents(item) ||
+              PlanCatalog.monthly_cents(subscription.plan&.name, subscription.interval)
+    record_revenue(subscription, monthly, previous_status, plan: subscription.plan&.name, paused: pause.present?)
+  end
+
+  # What the customer pays now, into the revenue ledger the sales cockpit reads.
+  # Bookkeeping must never fail a webhook that already synced the subscription,
+  # so an error here is logged and swallowed.
+  def record_revenue(subscription, monthly_cents, previous_status, plan:, details: nil, paused: false)
+    cancellation = RevenueLedger.read(details, :cancellation_details)
+    event = RevenueLedger.apply!(
+      subscription,
+      mrr_cents: monthly_cents,
+      status: subscription.status,
+      previous_status: previous_status,
+      paused: paused,
+      properties: {
+        plan: plan,
+        interval: subscription.interval,
+        cancellation_reason: RevenueLedger.read(cancellation, :reason),
+        feedback: RevenueLedger.read(cancellation, :feedback),
+        comment: RevenueLedger.read(cancellation, :comment).to_s.first(500).presence
+      }.compact
+    )
+    # A first payment may finish a referral: credit the friend who brought them.
+    Referrals.on_first_payment!(event)
+  rescue StandardError => e
+    Rails.logger.error("[Stripe Webhook] Revenue ledger not updated for subscription #{subscription&.id}: #{e.class}: #{e.message}")
   end
 
   # Build a hash of invoice details for email templates and PDF attachment.

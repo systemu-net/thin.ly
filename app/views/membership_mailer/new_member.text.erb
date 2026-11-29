@@ -1,0 +1,14 @@
+<%= @headline %>
+
+Hi <%= @name %>,
+
+<%= @member_name %> is now a member at <%= @price %>.
+<% if @membership.post %>
+They joined from your post "<%= @membership.post.caption.to_s.squish.truncate(60).presence || "a photo post" %>".
+<% elsif @membership.link %>
+They came from thin.ly/<%= @membership.link.lookup_code %>.
+<% end %>
+
+See your members: <%= @origin %>/earnings/members
+
+You can turn these emails off in Settings → Billing → Emails (New supporters).

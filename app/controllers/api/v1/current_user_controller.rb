@@ -13,10 +13,24 @@ module Api
             used: @plan.send("#{feature}_created_within_last_30_days")
           }
         end
+        # Guided campaigns only: link groups don't count toward the plan.
         @features << {
           name: :campaigns,
           limit: @plan.campaigns,
-          used: current_user.link_campaigns.count
+          used: @plan.campaigns_used(current_user)
+        }
+        # Posts waiting to go out, for the composer and the calendar (limit
+        # nil: no cap on this plan).
+        @features << {
+          name: :scheduled_posts,
+          limit: PlanEntitlements.limit(current_user, :scheduled_posts),
+          used: PlanEntitlements.used(current_user, :scheduled_posts)
+        }
+        # AI copy runs this month (alt text is free), for the plans page.
+        @features << {
+          name: :ai_runs,
+          limit: PlanEntitlements.limit(current_user, :ai_runs),
+          used: PlanEntitlements.used(current_user, :ai_runs)
         }
         render :index, status: :ok
       end

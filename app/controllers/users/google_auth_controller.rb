@@ -14,9 +14,19 @@ class Users::GoogleAuthController < Devise::SessionsController
     payload = verify_google_id_token(id_token)
     return render_unauthorized("Invalid Google token") unless payload
 
-    user = User.from_google(payload, terms_accepted: params[:terms_accepted])
+    # `as: "fan"`: they signed up from a creator's page (CREATOR_PAGES.md, phase 1).
+    # `handle`: the @name they claimed on the homepage, kept if it's still free.
+    user = User.from_google(payload, terms_accepted: params[:terms_accepted], onboarding: params[:as],
+                                     handle: params[:handle].is_a?(String) ? params[:handle] : nil)
 
     if user&.persisted?
+      # Only an account created by this request was acquired by its ?ref=,
+      # and only a new creator account gets the welcome email (a fan gets it
+      # if they make a page).
+      if user.previously_new_record?
+        SignupAttribution.stamp!(user, params[:attribution])
+        FirstWeek.welcome!(user) unless user.fan?
+      end
       sign_in :user, user
       self.resource = user
       respond_with(user)

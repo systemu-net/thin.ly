@@ -41,6 +41,19 @@ Rails.application.config.middleware.insert_before 0, Rack::Cors do
     )
   end
 
+  # Conversion beacon: /t.js runs on customers' own sites, so this one endpoint
+  # answers any origin. It carries no credentials and returns no data.
+  allow do
+    origins "*"
+    resource(
+      "/api/v1/conversions/track",
+      headers: :any,
+      methods: [ :post, :options ],
+      credentials: false,
+      max_age: 86_400
+    )
+  end
+
   # LevelCode in the browser. The editor's web edition is a static page on an origin of its own
   # (LEVELCODE_WEB_EDITOR_ORIGINS, see Levelcode::EditorCallback) and its extension calls the
   # LevelCode API from that page: the sign-in exchange and refresh, the account reads and the metered

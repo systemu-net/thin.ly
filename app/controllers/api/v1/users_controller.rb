@@ -26,6 +26,8 @@ module Api
 
         if avatar_param.present?
           current_user.avatar = avatar_param
+          # A photo of their own, not the starting pattern (Home's setup steps).
+          current_user.avatar_uploaded_at = Time.current
 
           if current_user.save
             render json: {
@@ -46,6 +48,7 @@ module Api
       def destroy_avatar
         if current_user.avatar.present?
           current_user.remove_avatar!
+          current_user.avatar_uploaded_at = nil
           current_user.save
           render json: { message: "Avatar removed successfully" }, status: :ok
         else

@@ -84,6 +84,7 @@ module Levelcode
         log_auth(kind: "email", outcome: "failure", email: email, reason: "account_error")
         return render_error("account_error", "Could not sign you in. Please try again.", :unprocessable_content)
       end
+      user.verify_email!(email) # the code went to this address
 
       log_auth(kind: "email", outcome: "success", user: user)
       touch_access!(user)

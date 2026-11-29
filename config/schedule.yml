@@ -2,3 +2,38 @@ governance:
   cron: "*/1 * * * *" # At every minute
   class: "LinkLifecycleManagerJob"
   queue: governance
+
+weekly_results:
+  cron: "0 14 * * 1" # Mondays at 14:00 UTC (9am Eastern): "Your week on thin.ly"
+  class: "WeeklyResultsJob"
+  queue: mailers
+
+payment_recovery_reminders:
+  cron: "0 15 * * *" # Daily at 15:00 UTC (10am Eastern): day-3 and day-7 failed-payment notes
+  class: "PaymentRecoveryReminderJob"
+  queue: mailers
+
+custom_domains_check:
+  cron: "*/5 * * * *" # Every 5 minutes: customer domains whose next DNS/HTTPS look is due
+  class: "CustomDomainsCheckJob"
+  queue: default
+
+media_cleanup:
+  cron: "30 3 * * *" # Daily at 03:30 UTC: photo uploads never finished or failed a day ago, and photos never posted after two days
+  class: "MediaCleanupJob"
+  queue: default
+
+publish_due_posts:
+  cron: "* * * * *" # Every minute: scheduled creator-page posts whose time has come
+  class: "PublishDuePostsJob"
+  queue: default
+
+membership_fee_sync:
+  cron: "15 4 * * *" # Daily at 04:15 UTC: thin.ly's cut of each membership follows the creator's plan
+  class: "MembershipFeeSyncJob"
+  queue: default
+
+social_counts:
+  cron: "45 4 * * *" # Daily at 04:45 UTC: likes, saves, comments and followers counted again from the rows
+  class: "SocialCountsJob"
+  queue: default

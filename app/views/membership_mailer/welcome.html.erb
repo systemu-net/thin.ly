@@ -1,0 +1,25 @@
+<h1><%= @headline %></h1>
+
+<p>You're now a member of <strong><%= @creator_name %></strong> on thin.ly, at <%= @price %>.</p>
+
+<% if @note %>
+  <p style="margin: 0 0 16px; padding: 12px 16px; background: #f4f4f7; border-radius: 8px; color: #333333; line-height: 1.6; white-space: pre-line;"><%= @note %></p>
+<% end %>
+
+<% if @membership.tier&.benefits.present? %>
+  <p style="margin-bottom: 6px;">What you get:</p>
+  <ul style="margin-top: 0; color: #333333;">
+    <% @membership.tier.benefits.each do |benefit| %>
+      <li><%= benefit %></li>
+    <% end %>
+  </ul>
+<% end %>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/@<%= @profile.handle %>" class="button">See the page</a>
+</p>
+
+<p style="color: #8a8f98; font-size: 12px;">
+  Members-only posts open when you're signed in to thin.ly. To change your card or cancel, go to Your creators: <%= @origin %>/following.
+  Payments go straight to <%= @creator_name %> through Stripe.
+</p>

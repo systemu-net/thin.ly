@@ -220,14 +220,15 @@ module Levelcode
 
     # --- Local user find-or-create (OAuth) -----------------------------------
 
+    # `email` is the provider's verified address (see the GitHub path above),
+    # so the account it opens has shown that email is theirs.
     def find_or_create_oauth_user(provider:, uid:, email:, name: nil)
       user = User.find_by(provider: provider, uid: uid) || User.find_by(email: email)
 
       if user
         user.update(provider: provider, uid: uid) if user.uid.blank?
-        user
       else
-        persisted_or_logged(
+        user = persisted_or_logged(
           User.create(
             provider: provider,
             uid: uid,
@@ -238,6 +239,7 @@ module Levelcode
           provider: provider
         )
       end
+      user&.verify_email!(email)
     end
 
     # A rejected signup must never leave the logs silent again.

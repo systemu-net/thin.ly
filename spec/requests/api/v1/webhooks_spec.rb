@@ -715,12 +715,18 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
           expect(response).to have_http_status(:ok)
         end
 
-        it "sends a payment_failed email to the user" do
+        it "sends the first failed-payment notice to the user" do
           post_stripe_webhook(event)
           expect(ActionMailer::Base.deliveries.count).to eq(1)
           mail = ActionMailer::Base.deliveries.first
           expect(mail.to).to      include(user.email)
-          expect(mail.subject).to eq("thin.ly - Payment Attempt Failed")
+          expect(mail.subject).to eq("Your thin.ly payment didn't go through — your links still work")
+        end
+
+        it "does not send another notice when Stripe's retry fails again" do
+          post_stripe_webhook(event)
+          post_stripe_webhook(build_event("invoice.payment_failed", invoice))
+          expect(ActionMailer::Base.deliveries.count).to eq(1)
         end
       end
 

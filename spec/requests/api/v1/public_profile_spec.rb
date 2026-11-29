@@ -73,6 +73,28 @@ RSpec.describe "Api::V1::PublicProfiles", type: :request do
         expect(json).not_to have_key("bio")
       end
 
+      it "shows a private page in full to its owner only, to edit it in place" do
+        profile.update!(privacy: profile.privacy.merge("is_public" => false))
+        curate(create(:link, user: user, state: "active", title: "Shop"), position: 1)
+
+        get "/api/v1/profiles/alexrivera", headers: auth_headers(user)
+        json = JSON.parse(response.body)
+        expect(json).to include("private" => false, "is_owner" => true, "is_public" => false, "bio" => "Designer")
+        expect(json["links"].pluck("title")).to eq([ "Shop" ])
+
+        get "/api/v1/profiles/alexrivera", headers: auth_headers(create(:user))
+        expect(JSON.parse(response.body)).to include("private" => true, "is_owner" => false)
+        expect(JSON.parse(response.body)).not_to have_key("links")
+
+        get "/api/v1/profiles/alexrivera"
+        expect(JSON.parse(response.body)["private"]).to be(true)
+      end
+
+      it "says a public page is public" do
+        get "/api/v1/profiles/alexrivera"
+        expect(JSON.parse(response.body)["is_public"]).to be(true)
+      end
+
       it "omits follower count when show_followers is off" do
         profile.update!(privacy: profile.privacy.merge("show_followers" => false))
         get "/api/v1/profiles/alexrivera"

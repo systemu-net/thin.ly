@@ -1,0 +1,19 @@
+<h1><%= @domain.hostname %> is live</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  Your domain is connected. New links you make on thin.ly now look like
+  <strong><%= @example ? @example.shortened_url.sub(%r{\Ahttps?://}, "") : "#{@domain.hostname}/spring" %></strong>
+  — your name, not ours.
+</p>
+
+<ul style="margin: 0 0 16px; padding-left: 20px; color: #51545e; line-height: 1.7;">
+  <li>Links you already shared on thin.ly keep working, forever.</li>
+  <li>You can show all your existing links with <%= @domain.hostname %> in one click.</li>
+  <li>QR codes you make from now on carry your domain too.</li>
+</ul>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @origin %>/settings/domain" class="button">See your domain</a>
+</p>

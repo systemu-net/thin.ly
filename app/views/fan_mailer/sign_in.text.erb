@@ -1,0 +1,7 @@
+Your code: <%= @code %>
+
+<% if @creator %>Type it on <%= @creator.display_name.presence || "@#{@creator.handle}" %>'s page to continue.<% else %>Type it where you asked for it to sign in to thin.ly.<% end %>
+
+Or sign in with this link: <%= @url %>
+
+The code and the link work once, for <%= @minutes %> minutes. If you didn't ask for this, ignore it: nobody can sign in without the code.

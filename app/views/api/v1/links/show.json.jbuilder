@@ -9,6 +9,9 @@ json.link do
   json.qr_codes @qr_codes do |qr_code|
     json.extract! qr_code, :image_url, :created_at, :updated_at
   end
+  # As in the Links list (LinksOverview): a link opened on its own, from Home
+  # or a campaign, shows the QR code it has instead of offering a new one.
+  json.qr_image_url @qr_codes.first&.image_url
   json.clicks @clicks do |click|
     json.extract! click, :id, :country, :ip_address, :referrer, :user_agent, :created_at, :updated_at
 

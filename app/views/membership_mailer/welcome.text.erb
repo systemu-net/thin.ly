@@ -1,0 +1,19 @@
+<%= @headline %>
+
+You're now a member of <%= @creator_name %> on thin.ly, at <%= @price %>.
+<% if @note %>
+
+<%= @note %>
+<% end %>
+<% if @membership.tier&.benefits.present? %>
+
+What you get:
+<% @membership.tier.benefits.each do |benefit| %>
+- <%= benefit %>
+<% end %>
+<% end %>
+
+See the page: <%= @origin %>/@<%= @profile.handle %>
+
+Members-only posts open when you're signed in to thin.ly. To change your card or cancel, go to Your creators: <%= @origin %>/following
+Payments go straight to <%= @creator_name %> through Stripe.

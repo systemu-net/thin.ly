@@ -54,6 +54,57 @@ RSpec.describe "Links", type: :request do
       expect(safe_response['is_safe']).to eq(true)
       expect(unsafe_response['is_safe']).to eq(false)
     end
+
+    describe "the week on the Links page" do
+      let!(:busy) { create(:link, user: user, title: "Spring menu") }
+      let!(:ending) { create(:link, user: user, title: "Flyer", expires_at: 2.days.from_now) }
+
+      before do
+        sign_in(user)
+        create_list(:click, 3, link: busy, is_bot: false, created_at: 1.day.ago)
+        create(:click, link: busy, is_bot: true, created_at: 1.day.ago)
+      end
+
+      it "gives each link its week and the account a summary" do
+        get "/api/v1/links"
+
+        row = response_body['links'].find { |l| l['lookup_code'] == busy.lookup_code }
+        expect(row).to include('people_7d' => 3, 'people_prior_7d' => 0, 'attention' => [])
+        expect(row['daily_people'].sum).to eq(3)
+        expect(response_body['summary']).to include('people_7d' => 3)
+        expect(response_body['summary']['best_link']).to include('lookup_code' => busy.lookup_code, 'people_7d' => 3)
+        expect(response_body['stats']['attention']).to eq(1)
+      end
+
+      it "filters to the links that need a look" do
+        get "/api/v1/links", params: { state: "attention" }
+
+        expect(response_body['links'].map { |l| l['lookup_code'] }).to eq([ ending.lookup_code ])
+        expect(response_body['links'].first['attention'].first['text']).to eq("Ends in 2 days")
+      end
+
+      it "sorts by people this week" do
+        get "/api/v1/links", params: { sort_by: "people", order: "desc" }
+
+        expect(response_body['links'].first['lookup_code']).to eq(busy.lookup_code)
+      end
+
+      it "finds a link by its short code" do
+        get "/api/v1/links", params: { search: busy.lookup_code }
+
+        expect(response_body['links'].map { |l| l['lookup_code'] }).to eq([ busy.lookup_code ])
+      end
+
+      it "filters by campaign" do
+        campaign = create(:link_campaign, user: user, name: "Spring launch")
+        ending.update!(link_campaign: campaign)
+
+        get "/api/v1/links", params: { campaign_id: campaign.id }
+
+        expect(response_body['links'].map { |l| l['lookup_code'] }).to eq([ ending.lookup_code ])
+        expect(response_body['links'].first['campaign']).to include('name' => "Spring launch", 'guided' => false)
+      end
+    end
   end
 
   describe "POST /api/v1/links" do
@@ -148,6 +199,27 @@ RSpec.describe "Links", type: :request do
         expect(response).to have_http_status(:success)
         expect(response_body['links'].length).to eq(1)
         expect(response_body['links'][0]['original_url']).to include('google.com')
+      end
+
+      # The results show each link's short address on its own domain, so the
+      # domains are read once for the page, not once per link.
+      it "reads custom domains once for all the results" do
+        user.links.each_with_index do |link, index|
+          domain = CustomDomain.create!(user: user, hostname: "go#{index}.brand.com", status: "live", owned_at: Time.current)
+          link.update_columns(custom_domain_id: domain.id)
+        end
+        # Lookups of domains by id: one preload for the page, or one per link
+        # without it. (Routing also asks whether the request's host is a
+        # customer's domain, by hostname; that isn't counted.)
+        by_id = []
+        counter = ->(*, payload) { by_id << payload[:sql] if payload[:sql].match?(/FROM "custom_domains" WHERE "custom_domains"\."id"/) }
+
+        ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+          get "/api/v1/links/search", params: { query: 'com' }
+        end
+
+        expect(response_body['links'].length).to eq(3)
+        expect(by_id.size).to eq(1)
       end
 
       it "searches by title" do

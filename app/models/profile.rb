@@ -2,31 +2,39 @@
 #
 # Table name: profiles
 #
-#  id              :bigint           not null, primary key
-#  accent          :string           default("violet"), not null
-#  bio             :text
-#  display_name    :string
-#  followers_count :integer          default(0), not null
-#  following_count :integer          default(0), not null
-#  handle          :string           not null
-#  location        :string
-#  privacy         :jsonb            not null
-#  published_at    :datetime
-#  social_order    :jsonb            not null
-#  socials         :jsonb            not null
-#  verified        :boolean          default(FALSE), not null
-#  website         :string
-#  created_at      :datetime         not null
-#  updated_at      :datetime         not null
-#  user_id         :bigint           not null
+#  id                      :bigint           not null, primary key
+#  accent                  :string           default("violet"), not null
+#  bio                     :text
+#  display_name            :string
+#  features                :jsonb            not null
+#  followers_count         :integer          default(0), not null
+#  following_count         :integer          default(0), not null
+#  handle                  :string           not null
+#  hidden_words            :jsonb            not null
+#  hide_offensive_comments :boolean          default(TRUE), not null
+#  location                :string
+#  privacy                 :jsonb            not null
+#  published_at            :datetime
+#  social_order            :jsonb            not null
+#  socials                 :jsonb            not null
+#  verified                :boolean          default(FALSE), not null
+#  website                 :string
+#  created_at              :datetime         not null
+#  updated_at              :datetime         not null
+#  cover_media_asset_id    :bigint
+#  user_id                 :bigint           not null
 #
 # Indexes
 #
-#  index_profiles_on_lower_handle  (lower((handle)::text)) UNIQUE
-#  index_profiles_on_user_id       (user_id) UNIQUE
+#  index_profiles_on_cover_media_asset_id  (cover_media_asset_id)
+#  index_profiles_on_display_name_trgm     (lower((COALESCE(display_name, ''::character varying))::text) gin_trgm_ops) USING gin
+#  index_profiles_on_handle_trgm           (lower((handle)::text) gin_trgm_ops) USING gin
+#  index_profiles_on_lower_handle          (lower((handle)::text)) UNIQUE
+#  index_profiles_on_user_id               (user_id) UNIQUE
 #
 # Foreign Keys
 #
+#  fk_rails_...  (cover_media_asset_id => media_assets.id) ON DELETE => nullify
 #  fk_rails_...  (user_id => users.id)
 #
 class Profile < ApplicationRecord
@@ -70,9 +78,24 @@ class Profile < ApplicationRecord
     "allow_messages" => false
   }.freeze
 
+  # Creator-page features, switched on per creator first and then for everyone
+  # (CREATOR_PAGES.md §7). CREATOR_FEATURES=posts switches one on for all.
+  FEATURES = %w[posts members].freeze
+
   belongs_to :user
+  has_many :posts, dependent: :destroy
+  has_many :follows, dependent: :delete_all, inverse_of: :profile
+  has_many :collections, -> { order(:position, :id) }, dependent: :destroy, inverse_of: :profile
+  # Phase 3: the tiers this creator offers, and their members.
+  has_many :membership_tiers, -> { order(:position, :id) }, dependent: :destroy, inverse_of: :profile
+  has_many :memberships, dependent: :destroy
   has_many :profile_links, -> { order(position: :asc) }, dependent: :destroy
   has_many :links, through: :profile_links
+  # thin.ly Support: what this profile offers supporters, if anything.
+  has_one :support_page, dependent: :destroy
+  # The wide photo across the top of the page, with the profile photo on it.
+  # One of the creator's own photos that isn't in a post (ProfilesController#update_cover).
+  belongs_to :cover_media_asset, class_name: "MediaAsset", optional: true
 
   before_validation :normalize_handle
 
@@ -86,10 +109,44 @@ class Profile < ApplicationRecord
   # accent is either a preset name or a custom hex color (#rrggbb) from the wheel.
   ACCENT_HEX_FORMAT = /\A#[0-9a-fA-F]{6}\z/
   validate :accent_preset_or_hex
+  validate :cover_is_own_loose_photo, if: :cover_media_asset_id_changed?
+  # Hidden words (phase 4): comments with them wait for the owner's review.
+  before_validation :tidy_hidden_words, if: :will_save_change_to_hidden_words?
+  validate :hidden_words_fit, if: :will_save_change_to_hidden_words?
 
   def accent_preset_or_hex
     return if ACCENTS.include?(accent) || accent.to_s.match?(ACCENT_HEX_FORMAT)
     errors.add(:accent, "must be a preset or a #RRGGBB hex color")
+  end
+
+  # The cover as the page shows it, or nil: only a photo that's ready and
+  # public (a held or removed one never shows to anybody).
+  def cover_photo_json
+    asset = cover_media_asset
+    return nil unless asset&.ready? && !asset.private?
+
+    src = MediaAsset::WIDTHS.reverse_each.lazy.filter_map { |width| asset.url("w#{width}") }.first
+    return nil unless src
+
+    {
+      src: src, srcset: asset.srcset.presence, width: asset.width, height: asset.height,
+      placeholder: asset.placeholder, color: asset.dominant_color,
+      focal_x: asset.focal_x, focal_y: asset.focal_y
+    }
+  end
+
+  # For the page's owner only: which photo is the cover (to move it), and
+  # whether visitors see it yet.
+  def cover_owner_json
+    asset = cover_media_asset
+    status =
+      if asset.nil? then nil
+      elsif asset.ready? then "ready"
+      elsif asset.held? then "held"
+      elsif asset.status == "failed" then "removed"
+      else "processing"
+      end
+    { cover_media_id: asset&.id, cover_photo_status: status }
   end
 
   scope :public_profiles, -> { where("privacy ->> 'is_public' = 'true'") }
@@ -119,14 +176,47 @@ class Profile < ApplicationRecord
     handle
   end
 
+  def self.features_for_everyone
+    ENV["CREATOR_FEATURES"].to_s.split(",").map { |name| name.strip.downcase } & FEATURES
+  end
+
+  def feature?(name)
+    name = name.to_s
+    Array(features).include?(name) || self.class.features_for_everyone.include?(name)
+  end
+
+  def posts_enabled? = feature?(:posts)
+  def members_enabled? = feature?(:members)
+
+  def enable_feature!(name)
+    name = name.to_s
+    raise ArgumentError, "Unknown feature: #{name}" unless FEATURES.include?(name)
+
+    update!(features: (Array(features) | [ name ]))
+  end
+
+  def disable_feature!(name)
+    update!(features: Array(features) - [ name.to_s ])
+  end
+
   def published?
     published_at.present?
   end
 
   # Whether to show the blue "verified" badge: a paid-plan perk (X-style), or a
-  # platform-set override on the `verified` column.
+  # platform-set override on the `verified` column. Remembered on the record;
+  # VerifiedBadges.preload answers it for a whole list of pages at once.
   def verified_badge?
-    verified? || user.verified_member?
+    return @verified_badge unless @verified_badge.nil?
+
+    @verified_badge = verified? || user.verified_member?
+  end
+
+  attr_writer :verified_badge
+
+  def reload(*)
+    @verified_badge = nil
+    super
   end
 
   # Public URL of the profile — points at the SPA host that renders /@handle.
@@ -160,8 +250,30 @@ class Profile < ApplicationRecord
     self.handle = handle.to_s.strip.downcase.delete_prefix("@").presence
   end
 
+  def tidy_hidden_words
+    self.hidden_words = HiddenWords.tidy(hidden_words)
+  end
+
+  def hidden_words_fit
+    if hidden_words.size > HiddenWords::LIMIT
+      errors.add(:base, "You can hide up to #{HiddenWords::LIMIT} words and phrases.")
+    elsif (long = hidden_words.find { |word| word.length > HiddenWords::LENGTH })
+      errors.add(:base, "“#{long.truncate(24)}” is too long: each word or phrase can be up to #{HiddenWords::LENGTH} characters.")
+    end
+  end
+
   def handle_not_reserved
     return if handle.blank?
     errors.add(:handle, "is reserved") if RESERVED_HANDLES.include?(handle)
+  end
+
+  # Someone else's photo, or one of a post's, can never become this page's cover.
+  def cover_is_own_loose_photo
+    asset = cover_media_asset
+    return if asset.nil?
+
+    errors.add(:base, "That photo isn't yours.") if asset.user_id != user_id
+    errors.add(:base, "That photo is in a post. Upload it again for your cover.") if asset.post_id.present?
+    errors.add(:base, "That photo is for members only.") if asset.private?
   end
 end

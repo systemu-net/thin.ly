@@ -22,6 +22,98 @@
         915
       ],
       "note": "Intentional. AiController#chat is a TRANSPARENT PROXY of the OpenAI chat-completions body to OpenRouter. The permitted hash is forwarded verbatim as the upstream HTTP request body and is NEVER used for ActiveRecord mass-assignment, so the mass-assignment risk this check flags does not apply. Explicitly permitting a fixed key set would break the passthrough, since the editor may send any valid OpenAI field (tools, stream_options, response_format, etc.). Unknown keys are ignored by OpenRouter."
+    },
+    {
+      "warning_type": "Redirect",
+      "warning_code": 18,
+      "fingerprint": "6d5dd9f670529e5b5c39f4e742bd4612fc706269056a125a7f147862d5e6175c",
+      "check_name": "Redirect",
+      "message": "Possible unprotected redirect",
+      "file": "app/controllers/custom_domain_hosts_controller.rb",
+      "line": 21,
+      "link": "https://brakemanscanner.org/docs/warning_types/redirect/",
+      "code": null,
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "CustomDomainHostsController",
+        "method": "root"
+      },
+      "user_input": null,
+      "confidence": "Weak",
+      "cwe_id": [
+        601
+      ],
+      "note": "Intentional. On a customer's own short domain (go.yourbrand.com) the bare domain and mistyped links go where that domain's owner chose (root_url / not_found_url) or to the owner's thin.ly page. The values come from the authenticated owner, are validated as full http(s) URLs (CustomDomain#urls_are_web_addresses), and only apply on that owner's proven domain - the same trust as their short links' destinations (LinksController#lookup_code). Nothing in the request chooses them. CUSTOM_DOMAINS.md."
+    },
+    {
+      "warning_type": "Redirect",
+      "warning_code": 18,
+      "fingerprint": "ab897bb35acfc56f9413707c97a7b2b7547528d1e5bce2565240a2ca5b2b5536",
+      "check_name": "Redirect",
+      "message": "Possible unprotected redirect",
+      "file": "app/controllers/custom_domain_hosts_controller.rb",
+      "line": 24,
+      "link": "https://brakemanscanner.org/docs/warning_types/redirect/",
+      "code": null,
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "CustomDomainHostsController",
+        "method": "root"
+      },
+      "user_input": null,
+      "confidence": "Weak",
+      "cwe_id": [
+        601
+      ],
+      "note": "Intentional. On a customer's own short domain (go.yourbrand.com) the bare domain and mistyped links go where that domain's owner chose (root_url / not_found_url) or to the owner's thin.ly page. The values come from the authenticated owner, are validated as full http(s) URLs (CustomDomain#urls_are_web_addresses), and only apply on that owner's proven domain - the same trust as their short links' destinations (LinksController#lookup_code). Nothing in the request chooses them. CUSTOM_DOMAINS.md."
+    },
+    {
+      "warning_type": "Redirect",
+      "warning_code": 18,
+      "fingerprint": "341b2da12b7f2268195d276bb852bd9ce434933362c72aef71ac0bf8ed9dd9bb",
+      "check_name": "Redirect",
+      "message": "Possible unprotected redirect",
+      "file": "app/controllers/custom_domain_hosts_controller.rb",
+      "line": 30,
+      "link": "https://brakemanscanner.org/docs/warning_types/redirect/",
+      "code": null,
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "CustomDomainHostsController",
+        "method": "not_found"
+      },
+      "user_input": null,
+      "confidence": "Weak",
+      "cwe_id": [
+        601
+      ],
+      "note": "Intentional. On a customer's own short domain (go.yourbrand.com) the bare domain and mistyped links go where that domain's owner chose (root_url / not_found_url) or to the owner's thin.ly page. The values come from the authenticated owner, are validated as full http(s) URLs (CustomDomain#urls_are_web_addresses), and only apply on that owner's proven domain - the same trust as their short links' destinations (LinksController#lookup_code). Nothing in the request chooses them. CUSTOM_DOMAINS.md."
+    },
+    {
+      "warning_type": "File Access",
+      "warning_code": 16,
+      "fingerprint": "58c1461b77d676e83342be453b6d7ac5980138a8978a30ac48a54f656014d370",
+      "check_name": "SendFile",
+      "message": "Parameter value used in file name",
+      "file": "app/controllers/media_dev_controller.rb",
+      "line": 15,
+      "link": "https://brakemanscanner.org/docs/warning_types/file_access/",
+      "code": "send_file(MediaStorage.backend.path_for(\"media/#{params[:key]}\"), :type => \"image/webp\", :disposition => \"inline\")",
+      "render_path": null,
+      "location": {
+        "type": "method",
+        "class": "MediaDevController",
+        "method": "show"
+      },
+      "user_input": "params[:key]",
+      "confidence": "Weak",
+      "cwe_id": [
+        22
+      ],
+      "note": "Development and test only: the route is not drawn in production (config/routes.rb `unless Rails.env.production?`) and the action returns 404 unless MediaStorage is the local folder. The key is constrained three times before it reaches the disk: the route allows only (public|private)/[a-z0-9]+/[a-z0-9]+.webp, the action checks MediaStorage.valid_key?, and MediaStorage::Local#path_for raises for anything else, so no path can leave tmp/media. Private keys also need a signed, expiring `sig`. CREATOR_PAGES.md section 9."
     }
   ],
   "brakeman_version": "8.0.5"

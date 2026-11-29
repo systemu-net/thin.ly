@@ -1,0 +1,20 @@
+<h1>Still waiting on a working card</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  The <strong><%= @amount %></strong> payment for your thin.ly <%= @plan_label %> plan still hasn't gone through.
+  Your links, QR codes and page are all still working.
+  <% if @next_attempt %>The next try is on <%= @next_attempt.strftime("%B %-d") %>.<% end %>
+</p>
+
+<% if @perks.any? %>
+  <p>Updating the card keeps:</p>
+  <ul style="margin: 0 0 16px; padding-left: 20px; color: #51545e; line-height: 1.6;">
+    <% @perks.each do |perk| %>
+      <li><%= perk %></li>
+    <% end %>
+  </ul>
+<% end %>
+
+<%= render "fix" %>

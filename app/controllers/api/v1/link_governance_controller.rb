@@ -10,13 +10,15 @@ module Api
       def pause_all
         paused_lookup_codes = []
 
+        # Every active link, whether or not it has link controls switched on:
+        # a paused link stops redirecting either way (see LinksController).
         current_user.links
-          .where(governance_enabled: true, state: "active")
+          .where(state: "active")
           .find_each do |link|
             link.transition_to!(
               "paused",
               user: current_user,
-              reason: params[:reason].presence || "Bulk pause from Governance dashboard",
+              reason: params[:reason].presence || "Paused all links from the Links page",
               ip_address: request.remote_ip
             )
             paused_lookup_codes << link.lookup_code
@@ -25,7 +27,7 @@ module Api
         render json: {
           paused_count: paused_lookup_codes.size,
           paused_lookup_codes: paused_lookup_codes,
-          message: "Paused #{paused_lookup_codes.size} governed links"
+          message: "Paused #{paused_lookup_codes.size} #{"link".pluralize(paused_lookup_codes.size)}."
         }, status: :ok
       rescue ArgumentError, ActiveRecord::RecordInvalid => e
         render json: { error: e.message }, status: :unprocessable_content

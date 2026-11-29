@@ -4,6 +4,10 @@ json.links @links do |link|
   json.is_safe link.is_safe
   json.routing_rules_count link.routing_rules.size
   json.partial! "governance_fields", link: link
+  # This week, results, campaign, QR and "needs a look" (LinksOverview) —
+  # only on the Links page listing, not on search results.
+  week = @week && @week[link.id]
+  json.merge!(week) if week
 end
 
 if defined?(@pagination) && @pagination.present?
@@ -25,5 +29,8 @@ if defined?(@stats) && @stats.present?
     json.expired      @stats[:expired]
     json.draft        @stats[:draft]
     json.total_clicks @stats[:total_clicks]
+    json.attention    @stats[:attention]
   end
 end
+
+json.summary @summary if defined?(@summary) && @summary.present?

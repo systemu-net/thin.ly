@@ -1,5 +1,17 @@
 class ApplicationController < ActionController::Base
   include Pagy::Backend
+  include ApiKeyAuthentication
+  include AccessTracking
+
+  # Every signed-in request marks the customer as seen (at most once per 15
+  # minutes, see AccessTracking#touch_access!). Until now only LevelCode wrote
+  # last_seen_at, so nothing could tell an active thin.ly customer from one who
+  # had quietly stopped coming back — the first warning sign of a cancellation.
+  def authenticate_user!(opts = {})
+    user = super
+    touch_access!(user)
+    user
+  end
 
   # Use null_session instead of exception for API compatibility
   # This allows API endpoints to skip CSRF without raising exceptions
@@ -18,9 +30,20 @@ class ApplicationController < ActionController::Base
     current_user.plan.api_requests.create(logable: logable)
   end
 
-  def check_api_limit
-    return unless current_user.plan.send("#{controller_name}_limit_exceeded?".to_sym)
+  LIMITED_RESOURCES = { "links" => "Link", "qr_codes" => "QrCode", "brand_pages" => "BrandPage" }.freeze
 
-    render json: { error: "API request limit reached. Do You want to upgrade the plan?" }, status: :too_many_requests
+  # A plan limit, said plainly: what was used up, when it frees up, and the
+  # plan that covers it (PlanFit). `upgrade: true` lets the app show the offer.
+  def check_api_limit
+    plan = current_user.plan
+    return unless plan.send("#{controller_name}_limit_exceeded?".to_sym)
+
+    logable = LIMITED_RESOURCES.fetch(controller_name)
+    render json: PlanFit.limit_reached(
+      current_user, controller_name,
+      used: plan.send("#{controller_name}_created_within_last_30_days"),
+      allowed: plan.send(controller_name),
+      frees_up_at: PlanFit.frees_up_at(plan, logable)
+    ), status: :too_many_requests
   end
 end

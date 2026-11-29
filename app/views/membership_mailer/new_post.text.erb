@@ -1,0 +1,12 @@
+New for members from <%= @creator_name %>
+
+<%= @creator_name %> posted something for <%= @membership.label %> members.
+<% if @post.caption.present? %>
+
+"<%= @post.caption.squish.truncate(240) %>"
+<% end %>
+
+See the post: <%= @origin %>/@<%= @profile.handle %>/p/<%= @post.code %>
+
+It opens when you're signed in to thin.ly. You get these because you're a member.
+Stop these emails: <%= @stop_url %>

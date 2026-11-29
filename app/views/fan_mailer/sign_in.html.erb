@@ -1,0 +1,21 @@
+<h1>Your code</h1>
+
+<p>
+  <% if @creator %>
+    Type this on <strong><%= @creator.display_name.presence || "@#{@creator.handle}" %></strong>’s page to continue:
+  <% else %>
+    Type this where you asked for it to sign in to thin.ly:
+  <% end %>
+</p>
+
+<p style="text-align: center; margin: 24px 0; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #333333;">
+  <%= @code %>
+</p>
+
+<p style="text-align: center; margin: 24px 0 10px;">
+  <a href="<%= @url %>" class="button">Or sign in with this link</a>
+</p>
+
+<p style="color: #8a8f98; font-size: 12px;">
+  The code and the link work once, for <%= @minutes %> minutes. If you didn’t ask for this, ignore it: nobody can sign in without the code.
+</p>

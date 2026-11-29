@@ -4,7 +4,10 @@ class ClickJob
   include Sidekiq::Job
   queue_as :default
 
-  def perform(lookup_code, ip_address, user_agent, referrer, source = nil, cloudfront_headers = {})
+  # click_uid is the public id handed to the destination as ?tly_cid=… so a
+  # later conversion can be credited to this click. It is the last argument and
+  # optional, so jobs enqueued before it existed still run.
+  def perform(lookup_code, ip_address, user_agent, referrer, source = nil, cloudfront_headers = {}, click_uid = nil)
     link = Link.find_by(lookup_code: lookup_code)
     return unless link
 
@@ -17,6 +20,7 @@ class ClickJob
       user_agent: user_agent,
       referrer: referrer,
       source: source,
+      uid: click_uid.presence,
 
       # Geolocation data from CloudFront headers
       country: cloudfront_headers["country"],
@@ -44,7 +48,10 @@ class ClickJob
       is_bot: parsed_ua[:is_bot]
     }
 
-    link.clicks.create(click_attributes)
+    click = link.clicks.create(click_attributes)
+    # A new account's first real click is worth telling them about (once).
+    FirstWeek.first_click!(link, click) if click.persisted?
+    click
   end
 
   private
@@ -69,12 +76,7 @@ class ClickJob
   end
 
   def bot?(user_agent)
-    bot_patterns = [
-      /bot/i, /crawl/i, /spider/i, /slurp/i, /mediapartners/i,
-      /apis-google/i, /adsbot/i, /googlebot/i, /bingbot/i,
-      /lighthouse/i, /pingdom/i, /headless/i
-    ]
-    bot_patterns.any? { |pattern| user_agent.match?(pattern) }
+    BotDetector.bot?(user_agent)
   end
 
   def extract_browser_info(user_agent)

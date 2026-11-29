@@ -1,0 +1,23 @@
+<h1>Last try<%= " on #{@next_attempt.strftime("%B %-d")}" if @next_attempt %></h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  We've tried a few times to charge <strong><%= @amount %></strong> for your thin.ly <%= @plan_label %> plan.
+  If the next try doesn't work, the plan ends and your account goes back to Free.
+</p>
+
+<p>
+  <strong>Your links, QR codes and page keep working on Free</strong> — nothing you've shared will break.
+  <% if @perks.any? %>What you'd lose:<% end %>
+</p>
+
+<% if @perks.any? %>
+  <ul style="margin: 0 0 16px; padding-left: 20px; color: #51545e; line-height: 1.6;">
+    <% @perks.each do |perk| %>
+      <li><%= perk %></li>
+    <% end %>
+  </ul>
+<% end %>
+
+<%= render "fix" %>

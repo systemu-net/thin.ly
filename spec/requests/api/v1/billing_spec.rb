@@ -1,7 +1,7 @@
 require 'rails_helper'
 
 RSpec.describe "Api::V1::Billings", type: :request do
-  let(:user) { create(:user) }
+  let(:user) { create(:user, stripe_id: 'cus_test123') }
   let(:portal_session) { double(url: 'https://billing.stripe.com/session/test_abc123') }
 
   before do

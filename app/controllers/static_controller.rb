@@ -31,7 +31,7 @@ class StaticController < ApplicationController
 
       redirect_to "#{levelcode_hosts.origin}#{request.fullpath}", allow_other_host: true, status: :moved_permanently
     else
-      render "static/ui", layout: false
+      render_thinly_shell
     end
   end
 
@@ -51,6 +51,17 @@ class StaticController < ApplicationController
   end
 
   private
+
+  # The app shell, with a creator page's own title, photo and description in
+  # its <head> when the path is /@handle (PageMeta), so a shared link shows
+  # the creator instead of thin.ly's generic preview.
+  def render_thinly_shell
+    meta = PageMeta.for_path(request.path)
+    return render("static/ui", layout: false, formats: [ :html ]) unless meta
+
+    html = render_to_string("static/ui", layout: false, formats: [ :html ])
+    render html: PageMeta.inject(html, meta).html_safe, layout: false
+  end
 
   def levelcode_hosts
     Levelcode::Hosts.current

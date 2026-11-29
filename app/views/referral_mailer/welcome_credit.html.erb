@@ -1,0 +1,16 @@
+<h1><%= @credit %> off your next bill</h1>
+
+<p>Hi <%= @name %>,</p>
+
+<p>
+  You joined thin.ly through <strong><%= @referrer_name %></strong>, so there's <%= @credit %> of credit on your account.
+  It comes off your next bill by itself — nothing to do.
+</p>
+
+<p>Know someone who'd use thin.ly? Share your own link: when they start paying, you both get <%= @credit %> again.</p>
+
+<% if @link %>
+  <p style="text-align: center; margin: 22px 0 10px;">
+    <a href="<%= @link %>" class="button">Your invite link</a>
+  </p>
+<% end %>

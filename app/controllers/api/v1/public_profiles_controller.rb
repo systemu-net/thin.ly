@@ -14,12 +14,30 @@ module Api
         @is_owner = current_user.present? && current_user.id == @profile.user_id
 
         # Private profiles return only a placeholder payload — never the bio,
-        # links or socials — even to the owner on this (visitor-facing) endpoint.
-        @private = !@profile.is_public?
+        # links or socials. Their owner gets the whole page, to edit it where
+        # it's shown.
+        @private = !@profile.is_public? && !@is_owner
 
         unless @private
+          @following = current_user.present? && !@is_owner && Follow.exists?(follower_id: current_user.id, profile_id: @profile.id)
           @profile_links = @profile.public_profile_links
           @spark = LinkClickSeriesService.call(@profile_links.map(&:link_id), days: 7)
+          # thin.ly Support: nil unless a visitor could really pay here.
+          @support = SupportPayments::PublicBlock.for(@profile)
+          # Creator pages, phase 2: the first page of the grid comes with the
+          # profile, so the page paints in one request.
+          access = PostAccess.new(@profile, current_user)
+          if PublicPosts.visible_to?(@profile, current_user)
+            @grid = PublicPosts.page(@profile, access: access)
+            @posts_count = PublicPosts.scope(@profile).count
+            @highlights = PublicPosts.highlights(@profile)
+          end
+          # Phase 3: the tiers a visitor can join, and their own membership.
+          if @profile.members_enabled?
+            @tiers = @profile.membership_tiers.active.to_a
+            @membership = access.membership
+            @members_live = @support.present?
+          end
         end
 
         render :show, status: :ok

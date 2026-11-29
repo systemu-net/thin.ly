@@ -56,7 +56,13 @@ class Plan < ApplicationRecord
     brand_pages_created_within_last_30_days >= brand_pages
   end
 
+  # Only guided campaigns (a goal and a budget) count toward the plan. Link
+  # groups, the Default one included, don't count and have no cap.
+  def campaigns_used(user)
+    user.link_campaigns.guided.count
+  end
+
   def campaigns_limit_exceeded?(user)
-    user.link_campaigns.count >= campaigns
+    campaigns_used(user) >= campaigns
   end
 end

@@ -48,7 +48,12 @@ module Api
       # POST /api/v1/brand_pages/generate
       # Generates (but does not persist) a page design from an AI prompt.
       def generate
-        images = Array(params[:images]).map { |i| { "key" => i[:key], "url" => i[:url] } }
+        # Each image is read back from storage and shown to the model, so only
+        # images this person uploaded: never another person's file, or anything
+        # else in the bucket.
+        images = Array(params[:images]).filter_map do |i|
+          { "key" => i[:key], "url" => i[:url] } if S3Uploads.own_key?(i[:key], current_user.id)
+        end
         spec = PageGeneratorService.new(
           prompt: params[:prompt],
           name: params[:name],

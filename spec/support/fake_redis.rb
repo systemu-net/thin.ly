@@ -60,6 +60,17 @@ class FakeRedis
     (@sets[key.to_s] || Set.new).include?(member.to_s)
   end
 
+  # -- hyperloglog (exact here: a set) ----------------------------------------
+  # PostViews adds each visitor with PFADD and keeps PFCOUNT's estimate. A real
+  # HyperLogLog's count is approximate; this one is exact.
+  def pfadd(key, member)
+    (@sets["hll:#{key}"] ||= Set.new).add?(member.to_s) ? true : false
+  end
+
+  def pfcount(key)
+    (@sets["hll:#{key}"] || Set.new).size
+  end
+
   # -- ttl (no-op; specs don't assert expiry timing) --------------------------
   def expire(key, _ttl)
     @expires[key.to_s] = true
