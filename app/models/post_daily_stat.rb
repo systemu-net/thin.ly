@@ -22,14 +22,20 @@ class PostDailyStat < ApplicationRecord
   belongs_to :post
 
   # Adds a view to today's row, making the row if this is the first.
-  def self.add_view!(post, unique:, on: Date.current)
+  #
+  # `unique_viewers` is the day's count of distinct viewers so far (PostViews,
+  # from a HyperLogLog), or nil when that's unknown. The row keeps the largest
+  # count it has been given: an estimate can wobble down by one, and nil leaves
+  # it as it was. A new row starts at one viewer at least.
+  def self.add_view!(post, unique_viewers:, on: Date.current)
     now = Time.current
+    incoming = unique_viewers.nil? ? "post_daily_stats.unique_viewers" : "EXCLUDED.unique_viewers"
     upsert_all(
-      [ { post_id: post.id, date: on, views: 1, unique_viewers: unique ? 1 : 0, created_at: now, updated_at: now } ],
+      [ { post_id: post.id, date: on, views: 1, unique_viewers: [ unique_viewers.to_i, 1 ].max, created_at: now, updated_at: now } ],
       unique_by: %i[post_id date],
       on_duplicate: Arel.sql(
         "views = post_daily_stats.views + 1, " \
-        "unique_viewers = post_daily_stats.unique_viewers + EXCLUDED.unique_viewers, " \
+        "unique_viewers = GREATEST(post_daily_stats.unique_viewers, #{incoming}), " \
         "updated_at = EXCLUDED.updated_at"
       )
     )

@@ -100,6 +100,16 @@ class Support < ApplicationRecord
   validates :referrer, length: { maximum: 500 }
 
   scope :paid, -> { where(status: "paid") }
+  # What this person paid for: while signed in, or as a guest with their email
+  # once they've shown that email is theirs (User#email_verified?). Without
+  # that, anyone could sign up with a guest supporter's address and pass as
+  # that creator's supporter, supporters-only comments included.
+  scope :by_supporter, lambda { |user|
+    by_account = where(supporter_user_id: user.id)
+    next by_account unless user.email_verified?
+
+    by_account.or(where("lower(supports.supporter_email) = ?", user.email.to_s.downcase))
+  }
   scope :settled, -> { where(status: %w[paid refunded]) }
   scope :newest_first, -> { order(paid_at: :desc, id: :desc) }
 

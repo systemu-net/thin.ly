@@ -97,6 +97,7 @@ module Api
           unless user&.persisted?
             return render_levelcode_error("account_error", "Could not sign you in", :unprocessable_content)
           end
+          user.verify_email!(email) # the code went to this address
 
           render_mint_result(user)
         end

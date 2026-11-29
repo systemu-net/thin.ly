@@ -356,6 +356,38 @@ RSpec.describe "Memberships", type: :request do
       expect(response).to have_http_status(:ok)
       expect(member.reload.notify_posts).to be(false)
     end
+
+    # A failure part way used to leave the post marked as notified, so the
+    # retry skipped everyone the first run hadn't reached.
+    it "picks up where it stopped after a failure, skipping nobody and sending nobody two" do
+      members = Array.new(3) { create_membership(profile, tier: tier) }
+      allow(MemberPostEmailJob).to receive(:perform_later) # run it by hand below
+      record = members_post(min_tier: tier)
+      ActionMailer::Base.deliveries.clear
+      failed = false
+      # Queuing the second member's email fails, once.
+      allow(MembershipMailer).to receive(:with).and_wrap_original do |original, params|
+        if params[:membership_id] == members.second.id && !failed
+          failed = true
+          raise ActiveRecord::ConnectionTimeoutError, "database busy"
+        end
+        original.call(params)
+      end
+
+      expect { MemberPostEmailJob.perform_now(record.id) }.to raise_error(ActiveRecord::ConnectionTimeoutError)
+      expect(record.reload.members_notified_at).to be_nil
+      expect(record.members_notified_through).to eq(members.first.id)
+
+      MemberPostEmailJob.perform_now(record.id) # Sidekiq's retry
+
+      emails = members.map { |membership| membership.member.email }
+      sent = ActionMailer::Base.deliveries.map(&:to).flatten
+      expect(sent.tally.values_at(*emails)).to eq([ 1, 1, 1 ])
+      expect(record.reload.members_notified_at).to be_present
+
+      expect { MemberPostEmailJob.perform_now(record.id) } # once done, never again
+        .not_to change(ActionMailer::Base.deliveries, :size)
+    end
   end
 
   describe "the fee ladder" do

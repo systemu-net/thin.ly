@@ -165,6 +165,23 @@ class User < ApplicationRecord
 
   def fan? = onboarding == "fan"
 
+  # Whether this person has shown the email on the account is theirs: a sign-in
+  # link or code sent to it, a password reset through it, or Google or GitHub
+  # vouching for it. Password signup alone doesn't (Devise's confirmable is
+  # off). Guest supports made with an email count as theirs only once it's
+  # verified (Support.by_supporter), and changing the email clears it.
+  def email_verified? = email_verified_at.present?
+
+  # `address` is the one that was proved; it must still be the account's.
+  def verify_email!(address = email)
+    return self if email_verified? || !persisted? || !email.to_s.casecmp?(address.to_s)
+
+    update_column(:email_verified_at, Time.current)
+    self
+  end
+
+  before_update(if: :will_save_change_to_email?) { self.email_verified_at = nil }
+
   GOOGLE_PROVIDER = "google_oauth2".freeze
   # Bump this when the Terms of Service / Privacy Policy / User Policy change.
   # Stored on the user record so we have an audit trail of which version each
@@ -186,9 +203,8 @@ class User < ApplicationRecord
 
     if user
       user.update(provider: GOOGLE_PROVIDER, uid: uid) if user.uid.blank?
-      user
     else
-      create(
+      user = create(
         provider: GOOGLE_PROVIDER,
         uid: uid,
         email: email,
@@ -199,6 +215,8 @@ class User < ApplicationRecord
         signup_handle: handle
       )
     end
+    # Google has verified this address (checked above).
+    user.verify_email!(email)
   end
 
   # A fan decides to make their own page: everything a creator gets at signup,

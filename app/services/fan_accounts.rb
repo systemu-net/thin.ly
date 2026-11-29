@@ -8,7 +8,8 @@ module FanAccounts
   def for_link!(link)
     user = link.user || User.find_by(email: link.email) || create_fan!(link)
     link.update_columns(user_id: user.id) if link.user_id != user.id
-    user
+    # The link or code went to this address, so it's theirs.
+    user.verify_email!(link.email)
   end
 
   def create_fan!(link)
@@ -24,6 +25,19 @@ module FanAccounts
   rescue ActiveRecord::RecordNotUnique
     # Two links for the same new address used at once: the other one won.
     User.find_by!(email: link.email)
+  rescue ActiveRecord::RecordInvalid => e
+    # The same race, caught a step earlier: the other signup committed between
+    # the lookup above and this one's validation, so Devise reports the email
+    # as taken. That account is the one the link opens. Any other invalid
+    # field is a real error.
+    raise unless email_taken_only?(e.record)
+
+    User.find_by!(email: link.email)
+  end
+
+  def email_taken_only?(record)
+    errors = record.errors
+    errors.of_kind?(:email, :taken) && errors.attribute_names == [ :email ] && errors.where(:email).all? { |error| error.type == :taken }
   end
 
   # Gives the user the long-lived token a fan's cookie carries (the same six

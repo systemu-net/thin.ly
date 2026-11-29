@@ -43,10 +43,9 @@ module Api
       end
 
       # Everyone they supported: while signed in, or earlier as a guest with
-      # the same email (which they have just proved is theirs).
+      # the same email, once they've shown it's theirs (Support.by_supporter).
       def supported_creators
-        scope = Support.paid.where(supporter_user_id: current_user.id)
-                       .or(Support.paid.where("lower(supports.supporter_email) = ?", current_user.email.downcase))
+        scope = Support.paid.by_supporter(current_user)
         rows = scope.group(:profile_id).pluck(:profile_id, Arel.sql("count(*)"), Arel.sql("max(paid_at)"))
         profiles = Profile.where(id: rows.map(&:first)).includes(:user).index_by(&:id)
 

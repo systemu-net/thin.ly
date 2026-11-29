@@ -54,6 +54,18 @@ module PendingSchedule
     # Two photos finishing together both get here; only one schedules it.
     return nil unless Post.where(id: post.id, schedule_when_ready_at: at).update_all(schedule_when_ready_at: nil) == 1
 
+    begin
+      schedule(post, photos, at)
+    rescue StandardError
+      # Trouble, not a reason to give up: the request goes back, so the next
+      # try (MediaProcessJob's retry) schedules the post instead of leaving it
+      # in drafts.
+      Post.where(id: post.id, schedule_when_ready_at: nil).update_all(schedule_when_ready_at: at)
+      raise
+    end
+  end
+
+  def schedule(post, photos, at)
     post.reload
     problem = post.photo_problem(photos)
     return give_up(post, problem) if problem

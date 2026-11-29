@@ -160,6 +160,30 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
     expect(call_tool("list_posts")["structuredContent"]["posts"].map { |row| row["id"] }).to eq([ post.id ])
   end
 
+  # The photo is ready either way; trouble scheduling the post used to be
+  # swallowed, and nothing tried again, so the post stayed in drafts.
+  it "keeps a waiting draft's request when scheduling fails, and the job's retry schedules it" do
+    queued = slow_photos
+    at = 3.hours.from_now.change(sec: 0)
+    post = Post.find(call_tool("create_post", photo_urls: [ photo_url ], caption: "Flaky", scheduled_at: at.utc.iso8601)["structuredContent"]["id"])
+
+    instant_pipeline
+    attempts = 0
+    allow(PostComposer).to receive(:new).and_wrap_original do |original, *args, **kwargs|
+      attempts += 1
+      raise ActiveRecord::ConnectionTimeoutError, "database busy" if attempts == 1
+
+      original.call(*args, **kwargs)
+    end
+
+    expect { MediaProcessJob.perform_now(queued.sole) }.to raise_error(ActiveRecord::ConnectionTimeoutError)
+    expect(post.reload).to have_attributes(status: "draft", schedule_when_ready_at: at)
+    expect(post.photos.sole).to be_ready
+
+    MediaProcessJob.perform_now(queued.sole) # Sidekiq's retry: the photo is done, the scheduling isn't
+    expect(post.reload).to have_attributes(status: "scheduled", scheduled_at: at, schedule_when_ready_at: nil)
+  end
+
   it "moves or cancels a draft that's waiting for its photos" do
     queued = slow_photos
     data = call_tool("create_post", photo_urls: [ photo_url ], caption: "Slow", scheduled_at: 2.hours.from_now.utc.iso8601)["structuredContent"]

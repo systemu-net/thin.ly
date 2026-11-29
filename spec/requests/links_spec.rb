@@ -201,6 +201,27 @@ RSpec.describe "Links", type: :request do
         expect(response_body['links'][0]['original_url']).to include('google.com')
       end
 
+      # The results show each link's short address on its own domain, so the
+      # domains are read once for the page, not once per link.
+      it "reads custom domains once for all the results" do
+        user.links.each_with_index do |link, index|
+          domain = CustomDomain.create!(user: user, hostname: "go#{index}.brand.com", status: "live", owned_at: Time.current)
+          link.update_columns(custom_domain_id: domain.id)
+        end
+        # Lookups of domains by id: one preload for the page, or one per link
+        # without it. (Routing also asks whether the request's host is a
+        # customer's domain, by hostname; that isn't counted.)
+        by_id = []
+        counter = ->(*, payload) { by_id << payload[:sql] if payload[:sql].match?(/FROM "custom_domains" WHERE "custom_domains"\."id"/) }
+
+        ActiveSupport::Notifications.subscribed(counter, "sql.active_record") do
+          get "/api/v1/links/search", params: { query: 'com' }
+        end
+
+        expect(response_body['links'].length).to eq(3)
+        expect(by_id.size).to eq(1)
+      end
+
       it "searches by title" do
         get "/api/v1/links/search", params: { query: 'GitHub' }
 

@@ -26,24 +26,47 @@ module Api
           return render json: { error: "Invalid signature" }, status: :bad_request
         end
 
-        # Claim the event first so only one delivery of it is ever handled.
-        begin
-          ProcessedStripeEvent.mark_as_processed!(event.id, event.type)
-        rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
-          return head :ok
-        end
+        handled = handle_once(event)
+        handled == :failed ? head(:internal_server_error) : head(:ok)
+      end
 
-        begin
+      private
+
+      # The claim and everything the handler writes commit together, in one
+      # transaction. If the handler fails, or the process dies part way, the
+      # claim is never committed, so Stripe's next delivery handles the event
+      # again; a claim can't outlive an event that wasn't recorded. Emails and
+      # other jobs the handler queues wait for the commit (Active Job enqueues
+      # after the transaction commits), so a rolled-back attempt sends nothing.
+      #
+      # A second delivery arriving meanwhile blocks on the claim's unique index
+      # until the first finishes, then sees it as handled (or, if the first
+      # rolled back, handles it itself).
+      #
+      # => :handled, :duplicate or :failed
+      def handle_once(event)
+        ActiveRecord::Base.transaction do
+          claim!(event)
           SupportPayments::WebhookHandler.call(event)
-        rescue StandardError => e
-          # Release the claim and ask Stripe to deliver it again: a payment
-          # must not be left unrecorded because of a passing failure here.
-          ProcessedStripeEvent.where(stripe_event_id: event.id).delete_all
-          Rails.logger.error("[Stripe Connect Webhook] #{event.type} (#{event.id}) failed: #{e.class}: #{e.message}")
-          return head :internal_server_error
         end
+        :handled
+      rescue AlreadyHandled
+        :duplicate
+      rescue StandardError => e
+        # Ask Stripe to deliver it again: a payment must not be left unrecorded
+        # because of a passing failure here.
+        Rails.logger.error("[Stripe Connect Webhook] #{event.type} (#{event.id}) failed: #{e.class}: #{e.message}")
+        :failed
+      end
 
-        head :ok
+      # Only the claim's own conflict means "already handled". The same errors
+      # raised by the handler are failures, and Stripe should retry them.
+      AlreadyHandled = Class.new(StandardError)
+
+      def claim!(event)
+        ProcessedStripeEvent.mark_as_processed!(event.id, event.type)
+      rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
+        raise AlreadyHandled
       end
     end
   end

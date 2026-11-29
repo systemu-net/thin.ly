@@ -137,9 +137,16 @@ RSpec.describe "Comments", type: :request do
       say(fan, "From a supporter")
       expect(response).to have_http_status(:created)
 
-      # stripe_session_for gives the guest's email as Fan@Example.com.
+      # stripe_session_for gives the guest's email as Fan@Example.com. It counts
+      # only once the account has shown that address is theirs: anyone can sign
+      # up with an address, and a guest supporter's would otherwise open
+      # supporters-only comments.
       guest = create(:user, onboarding: "fan", email: "fan@example.com")
       create_paid_support(page)
+      say(guest, "Not shown the address is theirs yet")
+      expect(response).to have_http_status(:forbidden)
+
+      guest.verify_email!
       say(guest, "From a guest supporter")
       expect(response).to have_http_status(:created)
 

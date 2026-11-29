@@ -38,22 +38,32 @@ module Api
 
       private
 
-      # Upgrades and downgrades both switch now and prorate (PlanSwitch). If 3DS
-      # is needed, Stripe emails the customer to confirm; the webhook
+      # An upgrade is charged now and applies once paid; a downgrade switches now
+      # and credits the rest (PlanSwitch). The webhook
       # (customer.subscription.updated / invoice.paid) handles all state changes.
       def handle_plan_change(_subscription, active_stripe_sub, new_price)
-        change = PlanSwitch.call(active_stripe_sub, new_price)
-        if change == :same
-          return render json: { error: "You are already subscribed to this plan" }, status: :unprocessable_content
+        result = PlanSwitch.call(active_stripe_sub, new_price)
+        case result.change
+        when :same
+          render json: { error: "You are already subscribed to this plan" }, status: :unprocessable_content
+        when :pending
+          # The card needs confirming. The page sends them to the invoice (`url`)
+          # rather than showing the new plan, which starts once it's paid.
+          render json: {
+            status: "payment_pending",
+            change_type: "pending",
+            url: result.invoice_url,
+            message: "Confirm the payment to finish your upgrade. Your new plan starts as soon as it's paid."
+          }.compact, status: :ok
+        else
+          render json: {
+            status: "plan_changed",
+            change_type: result.change.to_s,
+            message: result.change == :upgraded ?
+              "Your plan has been upgraded. New limits are effective immediately." :
+              "Your plan has changed. The unused part of your old plan is credited to your next invoice."
+          }, status: :ok
         end
-
-        render json: {
-          status: "plan_changed",
-          change_type: change.to_s,
-          message: change == :upgraded ?
-            "Your plan has been upgraded. New limits are effective immediately." :
-            "Your plan has changed. The unused part of your old plan is credited to your next invoice."
-        }, status: :ok
       end
 
       def create_checkout_session(price)

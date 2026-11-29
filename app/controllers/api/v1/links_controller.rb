@@ -48,8 +48,10 @@ module Api
           return render json: { error: "Query parameter is required" }, status: :bad_request
         end
 
+        # The same preloads as #index: the governance fields read each link's
+        # custom domain for its short address.
         @links = current_user.links
-          .includes(:qr_codes, :routing_rules)
+          .includes(:qr_codes, :routing_rules, :link_campaign, :campaign_channel, :custom_domain)
           .where("original_url ILIKE ? OR title ILIKE ?", "%#{query}%", "%#{query}%")
           .order(created_at: :desc)
 

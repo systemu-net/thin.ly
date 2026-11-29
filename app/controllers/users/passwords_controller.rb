@@ -33,6 +33,8 @@ class Users::PasswordsController < Devise::PasswordsController
     self.resource = resource_class.reset_password_by_token(resource_params)
     if resource.errors.empty?
       resource.unlock_access! if unlockable?(resource)
+      # The reset link went to this address, so it's theirs.
+      resource.verify_email!
       render json: { message: "Your new password is set. Sign in with it now." }, status: :ok
     else
       render json: { message: reset_error(resource) }, status: :unprocessable_content

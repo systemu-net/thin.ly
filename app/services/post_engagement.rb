@@ -71,9 +71,6 @@ class PostEngagement
     return @supporter if defined?(@supporter)
 
     @supporter = @access.membership.present? ||
-                 Support.paid.where(profile_id: @profile.id)
-                        .where("supports.supporter_user_id = :id OR lower(supports.supporter_email) = :email",
-                               id: @viewer.id, email: @viewer.email.to_s.downcase)
-                        .exists?
+                 Support.paid.where(profile_id: @profile.id).by_supporter(@viewer).exists?
   end
 end

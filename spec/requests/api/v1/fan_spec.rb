@@ -3,7 +3,9 @@ require "rails_helper"
 RSpec.describe "A fan's corner", type: :request do
   include AuthHelpers
 
-  let(:fan) { create(:user, email: "fan@example.com", onboarding: "fan") }
+  # A fan signs in with an emailed link or code, which shows the address is
+  # theirs (FanAccounts.for_link!).
+  let(:fan) { create(:user, email: "fan@example.com", onboarding: "fan").verify_email! }
   let(:creator) { create(:user) }
   let!(:page) { make_creator_ready(creator, handle: "maria") }
 
@@ -22,6 +24,16 @@ RSpec.describe "A fan's corner", type: :request do
       creators = response.parsed_body["creators"]
       expect(creators.map { |row| row["handle"] }).to match_array(%w[maria lena])
       expect(creators.find { |row| row["handle"] == "maria" }["supports"]).to eq(2)
+    end
+
+    it "leaves out guest supports for an address the account hasn't shown is theirs" do
+      someone = create(:user, email: "someone@example.com")
+      guest = create_paid_support(page)
+      guest.update_columns(supporter_email: "someone@example.com")
+
+      get "/api/v1/fan/home", headers: auth_headers(someone)
+
+      expect(response.parsed_body["creators"]).to be_empty
     end
 
     it "leaves out a creator whose page went private" do

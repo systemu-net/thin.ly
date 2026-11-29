@@ -187,8 +187,8 @@ RSpec.describe "Posts (studio)", type: :request do
       page = make_creator_ready(creator)
       post_record = publish_post(profile)
       create_paid_support(page, post: post_record, amount_cents: 1_500)
-      PostDailyStat.add_view!(post_record, unique: true)
-      PostDailyStat.add_view!(post_record, unique: false)
+      PostDailyStat.add_view!(post_record, unique_viewers: 1)
+      PostDailyStat.add_view!(post_record, unique_viewers: 1) # the same visitor again
       post_record.link.update_column(:clicks_count, 7)
       profile.posts.create!(user: creator)
 
@@ -207,7 +207,7 @@ RSpec.describe "Posts (studio)", type: :request do
 
     it "looks the creator's own posts up by code, with their numbers, for the tiles on their page" do
       mine = publish_post(profile)
-      PostDailyStat.add_view!(mine, unique: true)
+      PostDailyStat.add_view!(mine, unique_viewers: 1)
       theirs = publish_post(make_poster(create(:user), handle: "lena"))
 
       get "/api/v1/posts/lookup", params: { codes: "#{mine.code},#{theirs.code},nope" }, headers: auth_headers(creator)

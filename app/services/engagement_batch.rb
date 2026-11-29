@@ -10,9 +10,7 @@ class EngagementBatch
     if viewer
       @memberships = Membership.current.includes(:tier).where(member_user_id: viewer.id, profile_id: profile_ids).index_by(&:profile_id)
       @blocked = (Block.where(blocker_id: viewer.id).pluck(:blocked_id) + Block.where(blocked_id: viewer.id).pluck(:blocker_id)).to_set
-      @supported = Support.paid.where(profile_id: profile_ids)
-                          .where("supports.supporter_user_id = :id OR lower(supports.supporter_email) = :email",
-                                 id: viewer.id, email: viewer.email.to_s.downcase)
+      @supported = Support.paid.where(profile_id: profile_ids).by_supporter(viewer)
                           .distinct.pluck(:profile_id).to_set
     else
       @memberships = {}

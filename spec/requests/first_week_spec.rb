@@ -48,6 +48,8 @@ RSpec.describe "A new account's first week", type: :request do
       put "/users/password", params: { user: { reset_password_token: token, password: "brand-new-pass", password_confirmation: "brand-new-pass" } }, as: :json
       expect(response).to have_http_status(:ok)
       expect(user.reload.valid_password?("brand-new-pass")).to be(true)
+      # The link went to this address, so the address is theirs.
+      expect(user).to be_email_verified
 
       put "/users/password", params: { user: { reset_password_token: token, password: "another-pass1", password_confirmation: "another-pass1" } }, as: :json
       expect(response).to have_http_status(:unprocessable_content)

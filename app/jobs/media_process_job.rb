@@ -1,6 +1,12 @@
-# Makes the sizes for one uploaded photo (MediaPipeline). A photo that isn't
-# readable is marked failed by the pipeline itself; only storage or network
-# trouble raises here, and Sidekiq retries those.
+# Makes the sizes for one uploaded photo (MediaPipeline), then lets a draft
+# that was waiting for it go out at its time (PendingSchedule). A photo that
+# isn't readable is marked failed by the pipeline itself; storage, network or
+# database trouble raises here, and Sidekiq retries.
+#
+# The two steps are retried apart. A retry finds the photo already made and
+# skips the pipeline, but always runs the scheduling step again. That step
+# changes nothing once the post has gone out, and keeps the post's waiting
+# request until it succeeds, so trouble there never strands a post in drafts.
 class MediaProcessJob < ApplicationJob
   queue_as :default
 
@@ -11,19 +17,9 @@ class MediaProcessJob < ApplicationJob
 
   def perform(asset_id)
     asset = MediaAsset.find_by(id: asset_id)
-    return unless asset && %w[uploaded processing].include?(asset.status)
+    return unless asset
 
-    MediaPipeline.new(asset).call
-    schedule_waiting_post(asset)
-  end
-
-  private
-
-  # A draft waiting for this photo to go out at its time (PendingSchedule).
-  # The photo is done either way, so trouble here doesn't retry the job.
-  def schedule_waiting_post(asset)
+    MediaPipeline.new(asset).call if %w[uploaded processing].include?(asset.status)
     PendingSchedule.photo_settled(asset)
-  rescue StandardError => e
-    Rails.logger.error("[MediaProcessJob] scheduling the post for photo #{asset.id}: #{e.class}: #{e.message}")
   end
 end

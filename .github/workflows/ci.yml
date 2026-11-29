@@ -64,7 +64,15 @@ jobs:
         with:
           ruby-version: .ruby-version
           bundler-cache: true
-          
+
+      # Production installs ImageMagick too (.ebextensions/01_packages.config).
+      # The generated profile picture (JdenticonGenerator) needs it, and so do
+      # the specs that make one.
+      - name: Install ImageMagick
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
+
       - name: Set up database
         run: |
           bin/rails db:create

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[7.2].define(version: 2026_11_28_183001) do
+ActiveRecord::Schema[7.2].define(version: 2026_11_29_120002) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_trgm"
   enable_extension "plpgsql"
@@ -672,6 +672,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_28_183001) do
     t.integer "saves_count", default: 0, null: false
     t.string "comments_mode", default: "everyone", null: false
     t.datetime "schedule_when_ready_at"
+    t.bigint "members_notified_through"
     t.index ["code"], name: "index_posts_on_code", unique: true, where: "(code IS NOT NULL)"
     t.index ["link_id"], name: "index_posts_on_link_id", unique: true
     t.index ["min_tier_id"], name: "index_posts_on_min_tier_id"
@@ -982,6 +983,7 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_28_183001) do
     t.datetime "activity_email_due_at"
     t.datetime "activity_emailed_at"
     t.datetime "avatar_uploaded_at"
+    t.datetime "email_verified_at"
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["jti"], name: "index_users_on_jti", unique: true
     t.index ["last_seen_at"], name: "index_users_on_last_seen_at"
