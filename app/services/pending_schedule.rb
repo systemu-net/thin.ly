@@ -36,32 +36,57 @@ module PendingSchedule
   end
 
   # => :scheduled, :waiting (photos still on their way), :draft (it couldn't
-  # be scheduled; the creator was told), or nil (nothing was waiting).
+  # be scheduled; the creator was told), or nil (nothing was waiting, or
+  # another try is scheduling it right now).
   def attempt(post)
     return nil unless post
 
     post.reload
-    at = post.schedule_when_ready_at
-    return nil unless at
+    return nil unless post.schedule_when_ready_at
 
     unless post.draft?
       cancel!(post)
       return nil
     end
+    return :waiting if waiting_photos?(post)
+
+    # Two photos finishing together both get here, and only one goes on; the
+    # other leaves the post to it. The request stays until the post is
+    # scheduled (Post clears it then) or given up on, so trouble part way, or
+    # a deploy stopping the worker mid-try, leaves it for the next try
+    # (MediaProcessJob's retry).
+    one_try_at_a_time(post) { schedule_waiting(post) }
+  end
+
+  # Under the lock, so it looks again: the other try may have finished.
+  def schedule_waiting(post)
+    post.reload
+    at = post.schedule_when_ready_at
+    return nil unless at && post.draft?
 
     photos = post.photos.to_a
     return :waiting if photos.any? { |photo| WAITING.include?(photo.status) }
-    # Two photos finishing together both get here; only one schedules it.
-    return nil unless Post.where(id: post.id, schedule_when_ready_at: at).update_all(schedule_when_ready_at: nil) == 1
+
+    outcome = schedule(post, photos, at)
+    # One it gave up on stays in drafts, and stops waiting.
+    Post.where(id: post.id, schedule_when_ready_at: at).update_all(schedule_when_ready_at: nil, updated_at: Time.current)
+    outcome
+  end
+
+  def lock_key(post) = "pending_schedule:#{post.id}"
+
+  # A Postgres advisory lock on the post, held only while one try runs. It's
+  # released when the try ends, however it ends, and Postgres drops it with
+  # the session if the worker dies, so it never outlives the try.
+  def one_try_at_a_time(post)
+    connection = Post.connection
+    taken = connection.select_value(Post.sanitize_sql_array([ "SELECT pg_try_advisory_lock(hashtext(?))", lock_key(post) ]))
+    return nil unless taken
 
     begin
-      schedule(post, photos, at)
-    rescue StandardError
-      # Trouble, not a reason to give up: the request goes back, so the next
-      # try (MediaProcessJob's retry) schedules the post instead of leaving it
-      # in drafts.
-      Post.where(id: post.id, schedule_when_ready_at: nil).update_all(schedule_when_ready_at: at)
-      raise
+      yield
+    ensure
+      connection.select_value(Post.sanitize_sql_array([ "SELECT pg_advisory_unlock(hashtext(?))", lock_key(post) ]))
     end
   end
 

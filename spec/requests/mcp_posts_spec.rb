@@ -74,6 +74,17 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
     post
   end
 
+  # Another worker's database session, holding a lock while the block runs.
+  def holding_lock_elsewhere(key)
+    config = ActiveRecord::Base.connection_db_config.configuration_hash
+    session = PG.connect({ dbname: config[:database], user: config[:username], password: config[:password],
+                           host: config[:host], port: config[:port] }.compact)
+    session.exec_params("SELECT pg_advisory_lock(hashtext($1))", [ key ])
+    yield
+  ensure
+    session&.close
+  end
+
   it "lists the post tools, and shows a read-only key only the tools that read" do
     tools = rpc("tools/list")["result"]["tools"]
 
@@ -181,6 +192,47 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
     expect(post.photos.sole).to be_ready
 
     MediaProcessJob.perform_now(queued.sole) # Sidekiq's retry: the photo is done, the scheduling isn't
+    expect(post.reload).to have_attributes(status: "scheduled", scheduled_at: at, schedule_when_ready_at: nil)
+  end
+
+  # A deploy stops Sidekiq: a job still running when its time is up is stopped
+  # with Sidekiq::Shutdown, which an ordinary rescue doesn't see, and queued
+  # again.
+  it "keeps a waiting draft's request when a deploy stops the job part way, and the job queued again schedules it" do
+    queued = slow_photos
+    at = 3.hours.from_now.change(sec: 0)
+    post = Post.find(call_tool("create_post", photo_urls: [ photo_url ], caption: "Deploy", scheduled_at: at.utc.iso8601)["structuredContent"]["id"])
+
+    instant_pipeline
+    attempts = 0
+    allow(PostComposer).to receive(:new).and_wrap_original do |original, *args, **kwargs|
+      attempts += 1
+      raise Sidekiq::Shutdown if attempts == 1
+
+      original.call(*args, **kwargs)
+    end
+
+    expect { MediaProcessJob.perform_now(queued.sole) }.to raise_error(Sidekiq::Shutdown)
+    expect(post.reload).to have_attributes(status: "draft", schedule_when_ready_at: at)
+
+    MediaProcessJob.perform_now(queued.sole)
+    expect(post.reload).to have_attributes(status: "scheduled", scheduled_at: at, schedule_when_ready_at: nil)
+  end
+
+  # Two photos finishing together both look. The try holding the post's lock
+  # schedules it; the other leaves it to that one, and the request stays.
+  it "leaves a waiting draft to the try already scheduling it" do
+    queued = slow_photos
+    at = 3.hours.from_now.change(sec: 0)
+    post = Post.find(call_tool("create_post", photo_urls: [ photo_url ], caption: "Together", scheduled_at: at.utc.iso8601)["structuredContent"]["id"])
+    instant_pipeline
+
+    holding_lock_elsewhere(PendingSchedule.lock_key(post)) do
+      MediaProcessJob.perform_now(queued.sole)
+      expect(post.reload).to have_attributes(status: "draft", schedule_when_ready_at: at)
+    end
+
+    expect(PendingSchedule.attempt(post)).to eq(:scheduled)
     expect(post.reload).to have_attributes(status: "scheduled", scheduled_at: at, schedule_when_ready_at: nil)
   end
 
