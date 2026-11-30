@@ -39,7 +39,7 @@ RSpec.describe Levelcode::PlanChange do
 
   describe "upgrade (Pro → Ultra)" do
     before do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x").and_return(stripe_sub(pro_price))
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts).and_return(stripe_sub(pro_price))
       allow(Stripe::Subscription).to receive(:update).and_return(double("updated"))
     end
 
@@ -49,7 +49,8 @@ RSpec.describe Levelcode::PlanChange do
         hash_including(
           items: [ { id: "si_1", price: "price_ultra" } ],
           proration_behavior: "create_prorations"
-        )
+        ),
+        levelcode_stripe_opts
       ).and_return(double("updated"))
 
       expect(call(ultra_price).change_type).to eq("upgraded")
@@ -65,12 +66,12 @@ RSpec.describe Levelcode::PlanChange do
     # Upgrade AFTER a scheduled downgrade: the pending schedule must be detached first, or Stripe
     # rejects the direct update / the schedule flips the price back down at the boundary anyway.
     it "releases a pending downgrade schedule BEFORE the immediate swap (never cancels it)" do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts)
         .and_return(stripe_sub(pro_price, schedule: "sub_sched_pending"))
 
-      expect(Stripe::SubscriptionSchedule).to receive(:release).with("sub_sched_pending").ordered
+      expect(Stripe::SubscriptionSchedule).to receive(:release).with("sub_sched_pending", {}, levelcode_stripe_opts).ordered
       expect(Stripe::Subscription).to receive(:update)
-        .with("sub_x", hash_including(items: [ { id: "si_1", price: "price_ultra" } ])).ordered
+        .with("sub_x", hash_including(items: [ { id: "si_1", price: "price_ultra" } ]), levelcode_stripe_opts).ordered
         .and_return(double("updated"))
 
       expect(call(ultra_price).change_type).to eq("upgraded")
@@ -86,7 +87,7 @@ RSpec.describe Levelcode::PlanChange do
     let(:schedule) { schedule_double }
 
     before do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x").and_return(stripe_sub(ultra_price))
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts).and_return(stripe_sub(ultra_price))
       allow(Stripe::SubscriptionSchedule).to receive(:create).and_return(schedule)
       allow(Stripe::SubscriptionSchedule).to receive(:update).and_return(schedule)
     end
@@ -100,7 +101,8 @@ RSpec.describe Levelcode::PlanChange do
     end
 
     it "schedules the switch at the period boundary: current price until period_end, then the new one" do
-      expect(Stripe::SubscriptionSchedule).to receive(:create).with(from_subscription: "sub_x").and_return(schedule)
+      expect(Stripe::SubscriptionSchedule).to receive(:create)
+        .with({ from_subscription: "sub_x" }, levelcode_stripe_opts).and_return(schedule)
       expect(Stripe::SubscriptionSchedule).to receive(:update).with(
         "sub_sched_1",
         hash_including(
@@ -113,7 +115,8 @@ RSpec.describe Levelcode::PlanChange do
             },
             { items: [ { price: "price_pro", quantity: 1 } ] }  # takes over at period_end, open-ended
           ]
-        )
+        ),
+        levelcode_stripe_opts
       ).and_return(schedule)
 
       call(pro_price)
@@ -136,12 +139,13 @@ RSpec.describe Levelcode::PlanChange do
 
     it "reuses an existing schedule rather than creating a second one (Stripe rejects two)" do
       existing = schedule_double(id: "sub_sched_existing")
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts)
         .and_return(stripe_sub(ultra_price, schedule: "sub_sched_existing"))
-      allow(Stripe::SubscriptionSchedule).to receive(:retrieve).with("sub_sched_existing").and_return(existing)
+      allow(Stripe::SubscriptionSchedule).to receive(:retrieve).with("sub_sched_existing", levelcode_stripe_opts).and_return(existing)
 
       expect(Stripe::SubscriptionSchedule).not_to receive(:create)
-      expect(Stripe::SubscriptionSchedule).to receive(:update).with("sub_sched_existing", anything).and_return(existing)
+      expect(Stripe::SubscriptionSchedule).to receive(:update)
+        .with("sub_sched_existing", anything, levelcode_stripe_opts).and_return(existing)
 
       call(pro_price)
     end
@@ -152,9 +156,9 @@ RSpec.describe Levelcode::PlanChange do
     it "handles a reused schedule whose active phase is open-ended: the item's period end is the boundary" do
       open_phase = double("phase", start_date: period_start, end_date: nil)
       existing = double("Stripe::SubscriptionSchedule", id: "sub_sched_existing", phases: [ open_phase ])
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts)
         .and_return(stripe_sub(ultra_price, schedule: "sub_sched_existing"))
-      allow(Stripe::SubscriptionSchedule).to receive(:retrieve).with("sub_sched_existing").and_return(existing)
+      allow(Stripe::SubscriptionSchedule).to receive(:retrieve).with("sub_sched_existing", levelcode_stripe_opts).and_return(existing)
 
       expect(Stripe::SubscriptionSchedule).to receive(:update).with(
         "sub_sched_existing",
@@ -167,7 +171,8 @@ RSpec.describe Levelcode::PlanChange do
             },
             { items: [ { price: "price_pro", quantity: 1 } ] }
           ]
-        )
+        ),
+        levelcode_stripe_opts
       ).and_return(existing)
 
       expect(call(pro_price).change_type).to eq("downgraded")
@@ -184,7 +189,7 @@ RSpec.describe Levelcode::PlanChange do
   describe "equal-priced move (no real increase)" do
     it "is treated as a downgrade — scheduled, never an immediate prorated charge" do
       same_priced = double("Stripe::Price", id: "price_other", unit_amount: 10_000, lookup_key: "orbits_ultra")
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x").and_return(stripe_sub(ultra_price))
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts).and_return(stripe_sub(ultra_price))
       allow(Stripe::SubscriptionSchedule).to receive(:create).and_return(schedule_double)
       allow(Stripe::SubscriptionSchedule).to receive(:update).and_return(schedule_double)
 
@@ -195,14 +200,14 @@ RSpec.describe Levelcode::PlanChange do
 
   describe "guards" do
     it "raises SamePlanError when the price is the one already on the subscription" do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x").and_return(stripe_sub(pro_price))
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts).and_return(stripe_sub(pro_price))
       expect { call(pro_price) }.to raise_error(described_class::SamePlanError)
     end
 
     it "raises a Stripe error when the subscription has no price item to change" do
       empty = double("Stripe::Subscription", id: "sub_x", status: "active",
                                              schedule: nil, items: double("items", data: []))
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x").and_return(empty)
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_x", levelcode_stripe_opts).and_return(empty)
       expect { call(pro_price) }.to raise_error(Stripe::StripeError)
     end
   end

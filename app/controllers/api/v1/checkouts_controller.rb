@@ -1,11 +1,19 @@
 module Api
   module V1
     class CheckoutsController < ApplicationController
+      include ThinlyBillingFreeze
+
       before_action :authenticate_user!, only: %i[create]
+      before_action :refuse_while_billing_frozen, only: %i[create]
       skip_before_action :verify_authenticity_token, only: [ :create ]
 
       def create
         lookup_key = params["lookup_key"]
+        # thin.ly's own plans only: a LevelCode price bought here would belong to no one.
+        if ::Levelcode.plan(lookup_key.to_s)
+          return render json: { error: "Plan not found for lookup key: #{lookup_key}" }, status: :not_found
+        end
+
         prices = Stripe::Price.list(
           lookup_keys: [ lookup_key ],
           expand: [ "data.product" ]
@@ -14,7 +22,7 @@ module Api
         new_price = prices.data[0]
         return render json: { error: "Plan not found for lookup key: #{lookup_key}" }, status: :not_found unless new_price
 
-        subscription = current_user.subscriptions.first
+        subscription = current_user.thinly_subscription
         active_stripe_sub = subscription&.subscription_id
 
         # ── User already has an active Stripe subscription → upgrade / downgrade ──
@@ -68,7 +76,7 @@ module Api
 
       def create_checkout_session(price)
         session = Stripe::Checkout::Session.create(
-          customer: current_user.stripe_id,
+          customer: StripeAccounts.ensure_thinly_customer!(current_user),
           mode: "subscription",
           client_reference_id: current_user.id,
           line_items: [ {

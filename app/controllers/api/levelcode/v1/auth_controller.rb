@@ -121,7 +121,8 @@ module Api
           user = User.new(
             email: signup_params[:email].to_s.downcase,
             password: signup_params[:password],
-            terms_accepted: ActiveModel::Type::Boolean.new.cast(signup_params[:terms])
+            terms_accepted: ActiveModel::Type::Boolean.new.cast(signup_params[:terms]),
+            signup_product: "levelcode"
           )
 
           if user.save
@@ -283,7 +284,8 @@ module Api
           User.find_by(email: email) || User.create(
             email: email,
             password: Devise.friendly_token[0, 32],
-            terms_accepted: true
+            terms_accepted: true,
+            signup_product: "levelcode"
           )
         end
 

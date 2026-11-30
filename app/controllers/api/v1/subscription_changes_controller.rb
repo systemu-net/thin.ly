@@ -4,9 +4,12 @@ module Api
     # numbers to weigh it by, one offer that fits the reason, and a cancel that
     # is always one click away.
     class SubscriptionChangesController < ApplicationController
+      include ThinlyBillingFreeze
+
       skip_before_action :verify_authenticity_token
       before_action :authenticate_user!
       before_action :require_browser_session!
+      before_action :refuse_while_billing_frozen, except: %i[options]
 
       rescue_from SaveOffers::Unavailable do |error|
         render json: { error: error.message }, status: :unprocessable_content

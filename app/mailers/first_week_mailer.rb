@@ -17,7 +17,11 @@ class FirstWeekMailer < ApplicationMailer
     @origin = SalesMessages.app_origin
     @title = @link&.title.presence || @link&.original_url.to_s.sub(%r{\Ahttps?://}, "").first(60)
     @where = [ click&.city.presence, click&.country_name.presence ].compact.join(", ").presence
-    @device = click&.device_type.presence
+    @device = DEVICES[click&.device_type.to_s]
     mail to: @user.email, subject: "Your thin.ly link just got its first click"
   end
+
+  # How a click's device reads in a sentence; nothing for one we couldn't tell
+  # (ClickJob reports "unknown" whenever CloudFront didn't say).
+  DEVICES = { "mobile" => "a phone", "tablet" => "a tablet", "desktop" => "a computer", "smarttv" => "a TV" }.freeze
 end

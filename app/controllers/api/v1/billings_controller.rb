@@ -1,7 +1,10 @@
 module Api
   module V1
     class BillingsController < ApplicationController
+      include ThinlyBillingFreeze
+
       before_action :authenticate_user!
+      before_action :refuse_while_billing_frozen, only: %i[create]
       skip_before_action :verify_authenticity_token
 
       # Portal screens a link may open straight onto. "payment_method_update"
@@ -15,7 +18,7 @@ module Api
 
       # POST /api/v1/billings { flow: "payment_method_update" } — a Stripe billing portal session.
       def create
-        options = { customer: current_user.stripe_id, return_url: return_url }
+        options = { customer: StripeAccounts.ensure_thinly_customer!(current_user), return_url: return_url }
         options[:flow_data] = { type: params[:flow] } if FLOWS.include?(params[:flow])
         # A portal configuration with cancelling switched off sends cancellations
         # through thin.ly's own flow (reasons and offers) instead of Stripe's.
