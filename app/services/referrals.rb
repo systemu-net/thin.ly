@@ -50,13 +50,15 @@ module Referrals
     return if AccountEvent.named(WELCOMED).where(user: customer).exists?
 
     capped = AccountEvent.named(REWARDED).where(user: referrer, occurred_at: (now - 1.year)..now).count >= YEARLY_CAP
-    credit!(customer, "Welcome credit: you joined thin.ly through @#{referrer.profile.handle}")
-    AccountEvent.record!(user: customer, name: WELCOMED, properties: { referrer_id: referrer.id, credit_cents: CREDIT_CENTS })
-    ReferralMailer.with(user: customer, referrer: referrer).welcome_credit.deliver_later
+    # A credit is recorded and announced only once it is on someone's bill.
+    if credit!(customer, "Welcome credit: you joined thin.ly through @#{referrer.profile.handle}")
+      AccountEvent.record!(user: customer, name: WELCOMED, properties: { referrer_id: referrer.id, credit_cents: CREDIT_CENTS })
+      ReferralMailer.with(user: customer, referrer: referrer).welcome_credit.deliver_later
+    end
 
     return if capped
+    return unless credit!(referrer, "Referral credit: @#{customer.profile&.handle || "a friend"} joined thin.ly")
 
-    credit!(referrer, "Referral credit: @#{customer.profile&.handle || "a friend"} joined thin.ly")
     AccountEvent.record!(user: referrer, name: REWARDED, properties: { referee_id: customer.id, credit_cents: CREDIT_CENTS })
     ReferralMailer.with(user: referrer, friend: customer).rewarded.deliver_later
   rescue Stripe::StripeError => e
@@ -76,13 +78,15 @@ module Referrals
     referrer
   end
 
+  # Puts the credit on the person's thin.ly customer, making one if they have
+  # none yet: a LevelCode signup has none until they need one, and after the
+  # split the stored customer may be LevelCode's. Returns whether it was
+  # credited; a fan buys nothing and gets no customer.
   def credit!(user, description)
-    return if user.stripe_id.blank?
-
-    # After the split the stored customer may be LevelCode's; the credit belongs on thin.ly's.
     customer_id = StripeAccounts.ensure_thinly_customer!(user)
-    return if customer_id.blank?
+    return false if customer_id.blank?
 
     Stripe::Customer.create_balance_transaction(customer_id, { amount: -CREDIT_CENTS, currency: "usd", description: description })
+    true
   end
 end

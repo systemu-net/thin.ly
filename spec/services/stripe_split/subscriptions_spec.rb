@@ -28,15 +28,15 @@ RSpec.describe StripeSplit::Subscriptions do
     Stripe::ListObject.construct_from(object: "list", data: objects, has_more: false, url: "/v1/x")
   end
 
-  def old_subscription(status: "active", lookup_key: "influencer_year", period_end: anchor, **extra)
+  def old_subscription(status: "active", lookup_key: "influencer_year", period_end: anchor, interval: "year", item: {}, **extra)
     Stripe::Subscription.construct_from({
       id: "sub_old", object: "subscription", status: status, customer: "cus_1",
       collection_method: "charge_automatically", cancel_at_period_end: false, metadata: {},
       default_payment_method: "pm_old", discounts: [],
       items: { object: "list", data: [ {
         id: "si_old", quantity: 1, current_period_start: 10.days.ago.to_i, current_period_end: period_end,
-        price: { id: "price_old", lookup_key: lookup_key, unit_amount: 29_000, recurring: { interval: "year" } }
-      } ] }
+        price: { id: "price_old", lookup_key: lookup_key, unit_amount: 29_000, recurring: { interval: interval } }
+      }.merge(item) ] }
     }.merge(extra))
   end
 
@@ -76,6 +76,8 @@ RSpec.describe StripeSplit::Subscriptions do
     allow(Stripe::Subscription).to receive(:update)
     allow(Stripe::InvoiceItem).to receive(:list).and_return(list)
     allow(Stripe::Invoice).to receive(:list) { list(*open_invoices) }
+    # As Stripe leaves them once a cancel has stopped their collection.
+    allow(Stripe::Invoice).to receive(:retrieve) { |id, _opts| Stripe::Invoice.construct_from(id: id, status: "open", auto_advance: false) }
     allow(Stripe::Invoice).to receive(:update)
   end
 
@@ -148,6 +150,16 @@ RSpec.describe StripeSplit::Subscriptions do
       expect(Stripe::Invoice).not_to have_received(:update).with("in_paused", anything, anything)
     end
 
+    it "names those invoices in the cancellation comment, saved with the cancel itself" do
+      mover.call
+      expect(Stripe::Subscription).to have_received(:cancel).with(
+        "sub_old",
+        hash_including(cancellation_details: { comment: "Moved to thin.ly's own Stripe account as sub_new. " \
+                                                        "#{described_class::RESTORE_NOTE} in_levelcode" }),
+        source
+      )
+    end
+
     it "only reports what it would do in a dry run" do
       outcomes = mover(apply: false).call
 
@@ -157,22 +169,109 @@ RSpec.describe StripeSplit::Subscriptions do
       expect(row.reload.subscription_id).to eq("sub_old")
     end
 
-    it "carries the rest of a cancel-offer discount, not a fresh one" do
-      coupon = { id: SaveOffers::COUPON_ID, object: "coupon", duration: "repeating", duration_in_months: 2,
-                 percent_off: 50, name: "Stay" }
-      on_source["sub_old"] = old_subscription(
-        discounts: [ { id: "di_1", object: "discount", end: 25.days.from_now.to_i, source: { coupon: coupon } } ]
-      )
-      allow(Stripe::Coupon).to receive(:retrieve)
-        .and_raise(Stripe::InvalidRequestError.new("No such coupon", "id", http_status: 404))
-      allow(Stripe::Coupon).to receive(:create) { |params, _opts| Stripe::Coupon.construct_from(id: params[:id]) }
+    describe "discounts" do
+      let(:coupon) do
+        { id: SaveOffers::COUPON_ID, object: "coupon", duration: "repeating", duration_in_months: 2, percent_off: 50, name: "Stay" }
+      end
 
-      mover.call
+      def discounted(ends:, coupon_attributes: coupon, **attributes)
+        old_subscription(discounts: [ { id: "di_1", object: "discount", end: ends, source: { coupon: coupon_attributes } } ], **attributes)
+      end
 
-      expect(Stripe::Coupon).to have_received(:create)
-        .with(hash_including(id: "#{SaveOffers::COUPON_ID}_1m", duration: "repeating", duration_in_months: 1, percent_off: 50), target)
-      expect(Stripe::Subscription).to have_received(:create)
-        .with(hash_including(discounts: [ { coupon: "#{SaveOffers::COUPON_ID}_1m" } ]), anything)
+      before do
+        allow(Stripe::Coupon).to receive(:retrieve)
+          .and_raise(Stripe::InvalidRequestError.new("No such coupon", "id", http_status: 404))
+        allow(Stripe::Coupon).to receive(:create) { |params, _opts| Stripe::Coupon.construct_from(id: params[:id]) }
+      end
+
+      it "carries the rest of a cancel-offer discount, not a fresh one" do
+        on_source["sub_old"] = discounted(ends: 25.days.from_now.to_i)
+
+        mover.call
+
+        expect(Stripe::Coupon).to have_received(:create)
+          .with(hash_including(id: "#{SaveOffers::COUPON_ID}_1m", duration: "repeating", duration_in_months: 1, percent_off: 50), target)
+        expect(Stripe::Subscription).to have_received(:create)
+          .with(hash_including(discounts: [ { coupon: "#{SaveOffers::COUPON_ID}_1m" } ]), anything)
+      end
+
+      it "covers just the renewals a limited-time discount still has, never one more" do
+        # Renews in 25 days and again a month later; the discount ends between the two.
+        on_source["sub_old"] = discounted(ends: 35.days.from_now.to_i, interval: "month", period_end: 25.days.from_now.to_i)
+
+        mover.call
+
+        expect(Stripe::Coupon).to have_received(:create)
+          .with(hash_including(id: "#{SaveOffers::COUPON_ID}_1m", duration_in_months: 1), target)
+      end
+
+      it "follows Stripe's renewal days from the billing anchor, month ends included" do
+        travel_to(Time.utc(2027, 2, 10, 12)) do
+          # Billed on the 31st: Feb 28, then Mar 31. A discount ending Mar 30 covers Feb 28 only.
+          on_source["sub_old"] = discounted(
+            ends: Time.utc(2027, 3, 30, 12).to_i, interval: "month",
+            period_end: Time.utc(2027, 2, 28, 12).to_i, billing_cycle_anchor: Time.utc(2026, 10, 31, 12).to_i
+          )
+          mover.call
+        end
+
+        expect(Stripe::Coupon).to have_received(:create).with(hash_including(id: "#{SaveOffers::COUPON_ID}_1m"), target)
+      end
+
+      it "drops a discount that ends before the next renewal" do
+        on_source["sub_old"] = discounted(ends: 10.days.from_now.to_i)
+        mover.call
+        expect(Stripe::Subscription).to have_received(:create).with(satisfy { |params| !params.key?(:discounts) }, anything)
+      end
+
+      it "waits rather than carry a discount no whole number of months reproduces" do
+        travel_to(Time.utc(2027, 5, 14, 12)) do
+          # Renewed half an hour ago: a coupon counted from now would end too close to a renewal.
+          renewed = 30.minutes.ago
+          on_source["sub_old"] = discounted(ends: (renewed + 1.month + 10.days).to_i, interval: "month",
+                                            period_end: (renewed + 1.month).to_i)
+          expect(mover.call.first).to have_attributes(status: :skipped, note: a_string_including("can't be carried exactly"))
+        end
+        expect(Stripe::Subscription).not_to have_received(:create)
+      end
+
+      it "leaves a one-time discount still to use for after its next invoice" do
+        on_source["sub_old"] = discounted(ends: nil, coupon_attributes: coupon.merge(duration: "once"))
+        expect(mover.call.first).to have_attributes(status: :skipped, note: a_string_including("one-time discount"))
+        expect(Stripe::Subscription).not_to have_received(:create)
+      end
+
+      it "leaves a discount on the plan item for a person" do
+        on_source["sub_old"] = old_subscription(item: { discounts: [ "di_item" ] })
+        expect(mover.call.first).to have_attributes(status: :skipped, note: a_string_including("plan item"))
+      end
+    end
+
+    context "when the customer copy gave the customer a new id" do
+      let(:card_map) do
+        StripeSplit::CardMap.new([ { "customer_id_old" => "cus_1", "customer_id_new" => "cus_new",
+                                     "payment_method_id_old" => "pm_old", "payment_method_id_new" => "pm_new" } ])
+      end
+
+      before do
+        allow(Stripe::Customer).to receive(:retrieve).with("cus_new", target).and_return(Stripe::Customer.construct_from(id: "cus_new"))
+        allow(Stripe::Subscription).to receive(:create).and_return(new_subscription(customer: "cus_new"))
+      end
+
+      it "points the person at the new customer, keeping the old one as LevelCode's" do
+        mover.call
+        expect(user.reload).to have_attributes(stripe_id: "cus_new", levelcode_stripe_id: "cus_1")
+        expect(row.reload.customer_id).to eq("cus_new")
+      end
+
+      it "writes the plan row and the person together, so a failure between them leaves both for the rerun" do
+        allow_any_instance_of(User).to receive(:update_columns).and_raise(ActiveRecord::StatementInvalid, "connection lost")
+
+        expect { mover.call }.to raise_error(ActiveRecord::StatementInvalid)
+
+        expect(row.reload.subscription_id).to eq("sub_old")
+        expect(user.reload.stripe_id).to eq("cus_1")
+      end
     end
 
     it "keeps a scheduled cancellation" do
@@ -253,6 +352,26 @@ RSpec.describe StripeSplit::Subscriptions do
       on_source["sub_old"] = old_subscription(status: "canceled")
 
       expect(mover.call.first.status).to eq(:done)
+      expect(Stripe::Subscription).not_to have_received(:cancel)
+      expect(Stripe::Invoice).not_to have_received(:update)
+    end
+
+    it "switches collection back on for the invoices a run that stopped after the cancel left off" do
+      row.update!(subscription_id: "sub_new")
+      on_target["sub_new"] = new_subscription
+      on_source["sub_old"] = old_subscription(
+        status: "canceled",
+        cancellation_details: { comment: "Moved to thin.ly's own Stripe account as sub_new. " \
+                                         "#{described_class::RESTORE_NOTE} in_levelcode, in_paid" }
+      )
+      allow(Stripe::Invoice).to receive(:retrieve).with("in_paid", source)
+                                                  .and_return(Stripe::Invoice.construct_from(id: "in_paid", status: "paid", auto_advance: false))
+
+      outcome = mover.call.first
+
+      expect(outcome).to have_attributes(status: :done, note: a_string_including("switched collection back on for 1 open invoice"))
+      expect(Stripe::Invoice).to have_received(:update).with("in_levelcode", { auto_advance: true }, source)
+      expect(Stripe::Invoice).not_to have_received(:update).with("in_paid", anything, anything)
       expect(Stripe::Subscription).not_to have_received(:cancel)
     end
 

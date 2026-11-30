@@ -787,7 +787,9 @@ example `prod rails thinly:stripe:copy_catalog APPLY=1`.
    ```
 
    Read the dry run: thin.ly's plans, every price including the old $90, $290
-   and $990 yearly ones, and nothing of LevelCode's. Then:
+   and $990 yearly ones, and nothing of LevelCode's. Copies of archived prices
+   stay active, with no lookup key, so the move can put their customers on
+   them; checkout never offers them, and J6 archives them. Then:
 
    ```bash
    prod rails thinly:stripe:copy_catalog APPLY=1
@@ -823,6 +825,11 @@ Every thin.ly plan should say `planned`. Settle each one it skips before the
 cutover:
 - **Overdue or unpaid:** retry the invoice or cancel it, in today's account.
 - **Schedules, tax rates or pending updates:** decide by hand.
+- **Discounts it can't carry exactly:** a one-time discount still to use, a
+  discount on the plan item, or a limited-time one that no whole number of
+  months reproduces from that day. A limited-time discount is carried only
+  for the renewals it still covers, never one more. Rerun after the next
+  invoice, or a few hours later, or move those by hand.
 
 ### J5. Cutover (a quiet hour, about 45 minutes)
 
@@ -840,13 +847,33 @@ Note the time in UTC when you start; reconcile asks for it.
 
    Checkout, plan changes, cancel offers and the portal now say "Billing is
    being updated".
-2. **Keep today's customers as LevelCode's:**
+2. **Close thin.ly's open checkouts.** A checkout opened before the freeze
+   stays open for up to a day. Paid after the split, it would report to
+   LevelCode's handler, which ignores thin.ly's plans: the customer would pay
+   for a plan thin.ly never records. A dry run first:
+
+   ```bash
+   prod rails thinly:stripe:close_checkouts
+   ```
+
+   It lists thin.ly's open checkouts (LevelCode's stay open), and any
+   completed checkout of the last three days that hasn't reached the app.
+   Then:
+
+   ```bash
+   prod rails thinly:stripe:close_checkouts APPLY=1
+   ```
+
+   Run it until it reports nothing open and nothing waiting. If a completed
+   checkout stays "not received yet", resend that event from today's account
+   (Developers → Events) and run it again. Don't go on until it passes.
+3. **Keep today's customers as LevelCode's:**
 
    ```bash
    prod rails thinly:stripe:split_customers APPLY=1
    ```
 
-3. **Turn the split on.** Copy LevelCode's values from today's account in the
+4. **Turn the split on.** Copy LevelCode's values from today's account in the
    dashboard: its secret key, and the signing secret of the endpoint that
    posts to `/api/v1/webhooks`.
 
@@ -854,7 +881,7 @@ Note the time in UTC when you start; reconcile asks for it.
    eb setenv -e Thinly-env STRIPE_SPLIT=true STRIPE_SECRET_KEY=sk_live_… STRIPE_WEBHOOK_SIGNING_SECRET=whsec_… STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET=whsec_… STRIPE_PORTAL_CONFIGURATION=bpc_… LEVELCODE_STRIPE_SECRET_KEY=sk_live_… LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET=whsec_… THINLY_NEXT_STRIPE_SECRET_KEY=
    ```
 
-4. **Check the accounts:**
+5. **Check the accounts:**
 
    ```bash
    prod rails thinly:stripe:check
@@ -862,18 +889,18 @@ Note the time in UTC when you start; reconcile asks for it.
 
    It must end with "OK: thin.ly and LevelCode bill through separate accounts."
    If the app won't boot, its log names the missing or shared setting.
-5. **Check the routing:** change the description of a staff customer in each
+6. **Check the routing:** change the description of a staff customer in each
    account. The log shows `[Stripe Webhook]` for thin.ly's and
    `[LevelCode Stripe]` for LevelCode's.
-6. **Second customer copy**, for anyone created since the first: select just
+7. **Second customer copy**, for anyone created since the first: select just
    those customers. Download its file too, for example `/tmp/card_map_2.csv`.
-7. **Balances** (referral credits):
+8. **Balances** (referral credits):
 
    ```bash
    prod rails thinly:stripe:move_balances CARD_MAP=/tmp/card_map_1.csv,/tmp/card_map_2.csv APPLY=1
    ```
 
-8. **Subscriptions.** A dry run first, then in batches until nothing is left:
+9. **Subscriptions.** A dry run first, then in batches until nothing is left:
 
    ```bash
    prod rails thinly:stripe:move_subscriptions CARD_MAP=/tmp/card_map_1.csv,/tmp/card_map_2.csv
@@ -883,16 +910,17 @@ Note the time in UTC when you start; reconcile asks for it.
    prod rails thinly:stripe:move_subscriptions CARD_MAP=/tmp/card_map_1.csv,/tmp/card_map_2.csv APPLY=1 LIMIT=10
    ```
 
-9. **Reconcile:**
+10. **Reconcile:**
 
-   ```bash
-   prod rails thinly:stripe:reconcile SINCE="2026-12-01 03:00 UTC"
-   ```
+    ```bash
+    prod rails thinly:stripe:reconcile SINCE="2026-12-01 03:00 UTC"
+    ```
 
-   Nothing of thin.ly's may be left on today's account, and no revenue lines
-   should have been written. If billing emails are waiting in the queue,
-   remove the wrong ones before Sidekiq starts.
-10. **Unfreeze billing, and start Sidekiq on every instance:**
+    Nothing of thin.ly's may be left on today's account, and no revenue lines
+    should have been written. If billing emails are waiting in the queue,
+    remove the wrong ones before Sidekiq starts. It reads every queue the
+    mailers use (here, `default`) and fails if it can't read them.
+11. **Unfreeze billing, and start Sidekiq on every instance:**
 
     ```bash
     eb setenv -e Thinly-env THINLY_BILLING_FROZEN=
@@ -916,14 +944,26 @@ Note the time in UTC when you start; reconcile asks for it.
    `https://levelcode.ai/api/levelcode/v1/stripe_webhooks`. It keeps its
    signing secret.
 3. **Archive thin.ly's products** in today's account.
-4. **Tell whoever does the accounts:** on the move day, today's account shows
+4. **Archive the old prices on thin.ly's account**, once reconcile reports
+   nothing left on today's account (the task refuses until then):
+
+   ```bash
+   prod rails thinly:stripe:archive_old_prices
+   ```
+
+   ```bash
+   prod rails thinly:stripe:archive_old_prices APPLY=1
+   ```
+
+   Customers on them keep renewing; nobody new can buy them.
+5. **Tell whoever does the accounts:** on the move day, today's account shows
    one cancellation per moved plan, and thin.ly's shows one new subscription
    each.
-5. **Then C5 on thin.ly's account, then G2 and G3.**
+6. **Then C5 on thin.ly's account, then G2 and G3.**
 
 ### J7. If something goes wrong
 
-- **Before any subscription has moved (J5 step 8):**
+- **Before any subscription has moved (J5 step 9):**
   - Remove `STRIPE_SPLIT`.
   - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SIGNING_SECRET` back to what
     they were (empty: the credentials hold today's).

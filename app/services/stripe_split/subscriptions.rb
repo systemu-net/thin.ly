@@ -9,7 +9,9 @@ module StripeSplit
   #    (mapped by the old price's id, so nobody is repriced), the same customer
   #    and card (from Stripe's mapping file), the first charge on the old
   #    renewal date with no proration, the same billing mode, and what is left
-  #    of a discount, a pause, a trial or a scheduled cancellation;
+  #    of a pause, a trial or a scheduled cancellation. A discount is carried
+  #    only when the copy gets exactly what is left of it (#carried_discounts);
+  #    otherwise the subscription is left for a person;
   # 2. writes the plan row itself (new ids, status, periods), leaving the
   #    revenue figures alone, so nothing reads as churn or new revenue;
   # 3. ends the old subscription with no refund and no proration, naming the
@@ -19,9 +21,11 @@ module StripeSplit
   #
   # Ending a subscription stops Stripe's automatic collection of every open
   # invoice the customer has, so any other open invoice that was still being
-  # collected (a LevelCode one, say) is switched back on afterwards. Pending
-  # proration items, which a cancel without proration drops, are carried over
-  # as customer balance.
+  # collected (a LevelCode one, say) is switched back on afterwards. Those
+  # invoices are listed in the cancellation comment, which is saved with the
+  # cancellation itself, so a run that stops before switching them back on
+  # leaves the list for the next run. Pending proration items, which a cancel
+  # without proration drops, are carried over as customer balance.
   #
   # Safe to rerun: a moved row points at thin.ly's account and is only checked
   # for an old subscription still to end; creation uses one idempotency key per
@@ -29,6 +33,14 @@ module StripeSplit
   class Subscriptions
     MOVABLE = %w[active trialing].freeze
     RENEWAL_MARGIN = 2.hours
+    # How far ahead a limited-time discount is followed, in months.
+    MAX_MONTHS = 240
+    # In the old subscription's cancellation comment, before the invoices whose
+    # collection the cancel stops.
+    RESTORE_NOTE = "Open invoices to keep collecting:"
+    # Kept short of what Stripe stores; invoices past it are still switched
+    # back on in the same run, and the report says so.
+    COMMENT_LIMIT = 500
 
     Outcome = Struct.new(:row_id, :user_id, :old_id, :new_id, :status, :note, keyword_init: true)
 
@@ -120,7 +132,9 @@ module StripeSplit
     def plan_for(old, row)
       item = old.items.data.first
       new_price = @prices[item.price.id]
-      return { error: "price #{item.price.id} wasn't copied; run thinly:stripe:copy_catalog" } unless new_price
+      unless new_price
+        return { error: "price #{item.price.id} has no active copy in thin.ly's account; run thinly:stripe:copy_catalog" }
+      end
 
       customer = @cards.customer(old.customer)
       unless customer_on_target?(customer)
@@ -133,9 +147,12 @@ module StripeSplit
         return { error: "card #{old_card} isn't in the mapping file; check that it's the right file" }
       end
 
+      discounts, why = carried_discounts(old)
+      return { error: why } if why
+
       {
         customer: customer, price: new_price, card: new_card, old_card: old_card,
-        discounts: carried_discounts(old), row_id: row.id
+        discounts: discounts, row_id: row.id
       }
     end
 
@@ -180,26 +197,31 @@ module StripeSplit
       )
     end
 
+    # The plan row and the person's customer link are written together: a run
+    # that fails between them must not leave the row on thin.ly's account and
+    # the person on the old customer, which a rerun would never repair.
     def write_row!(row, created, plan)
       item = created.items.data.first
-      row.update!(
-        subscription_id: created.id,
-        stripe_price_id: plan[:price],
-        customer_id: plan[:customer],
-        status: created.status,
-        current_period_start: Time.at(item.current_period_start),
-        current_period_end: Time.at(item.current_period_end),
-        interval: item.price.try(:recurring).try(:interval) || row.interval,
-        cancel_at_period_end: created.cancel_at_period_end || false
-      )
-      user = row.user
-      return if user.nil? || user.stripe_id == plan[:customer]
-
-      # Stripe keeps customer ids in a copy, so this is a rehearsal, or a customer
-      # the copy gave a new id. The old one stays theirs at LevelCode.
-      changes = { stripe_id: plan[:customer] }
-      changes[:levelcode_stripe_id] = user.stripe_id if user.levelcode_stripe_id.blank?
-      user.update_columns(changes)
+      Subscription.transaction do
+        row.update!(
+          subscription_id: created.id,
+          stripe_price_id: plan[:price],
+          customer_id: plan[:customer],
+          status: created.status,
+          current_period_start: Time.at(item.current_period_start),
+          current_period_end: Time.at(item.current_period_end),
+          interval: item.price.try(:recurring).try(:interval) || row.interval,
+          cancel_at_period_end: created.cancel_at_period_end || false
+        )
+        user = row.user
+        if user && user.stripe_id != plan[:customer]
+          # Stripe keeps customer ids in a copy, so this is a rehearsal, or a
+          # customer the copy gave a new id. The old one stays theirs at LevelCode.
+          changes = { stripe_id: plan[:customer] }
+          changes[:levelcode_stripe_id] = user.stripe_id if user.levelcode_stripe_id.blank?
+          user.update_columns(changes)
+        end
+      end
     end
 
     # Ends the old subscription if it is still running, carrying pending
@@ -207,23 +229,67 @@ module StripeSplit
     # Returns a note for the report, or nil.
     def retire_old!(old_id, new_id, target_customer)
       old = Stripe::Subscription.retrieve(old_id, source)
-      return nil if old.status == "canceled"
+      return finish_restoring(old) if old.status == "canceled"
       return "old #{old_id} still running (dry run)" unless @apply
 
       notes = []
       carried = carry_pending_items!(old, target_customer)
       notes << "carried #{format_cents(carried)} of pending proration over as balance" if carried.nonzero?
       collecting = open_invoices_collecting(old.customer, except: old.id)
+      comment, noted = cancel_comment(new_id, collecting)
 
       Stripe::Subscription.cancel(
-        old.id,
-        { prorate: false, invoice_now: false,
-          cancellation_details: { comment: "Moved to thin.ly's own Stripe account as #{new_id}" } },
-        source
+        old.id, { prorate: false, invoice_now: false, cancellation_details: { comment: comment } }, source
       )
-      collecting.each { |invoice_id| Stripe::Invoice.update(invoice_id, { auto_advance: true }, source) }
-      notes << "kept #{collecting.size} other open #{"invoice".pluralize(collecting.size)} collecting" if collecting.any?
+      restored = restore_collection!(collecting)
+      notes << "kept #{restored.size} other open #{"invoice".pluralize(restored.size)} collecting" if restored.any?
+      if noted < collecting.size
+        notes << "only #{noted} of #{collecting.size} of those invoices fit in the cancellation comment"
+      end
       notes.presence&.join("; ")
+    end
+
+    # Names the new subscription, then the invoices whose collection the cancel
+    # stops, as many as fit. Returns the comment and how many it names.
+    def cancel_comment(new_id, invoice_ids)
+      comment = "Moved to thin.ly's own Stripe account as #{new_id}."
+      listed = []
+      invoice_ids.each do |invoice_id|
+        break if "#{comment} #{RESTORE_NOTE} #{(listed + [ invoice_id ]).join(", ")}".length > COMMENT_LIMIT
+
+        listed << invoice_id
+      end
+      [ listed.any? ? "#{comment} #{RESTORE_NOTE} #{listed.join(", ")}" : comment, listed.size ]
+    end
+
+    # The old subscription has ended. The run that ended it may have stopped
+    # before switching the invoices its comment names back on, so finish that.
+    def finish_restoring(old)
+      noted = old.try(:cancellation_details).try(:comment).to_s.split(RESTORE_NOTE, 2)[1]
+      invoice_ids = noted.to_s.split(",").map(&:strip).reject(&:empty?)
+      waiting = awaiting_collection(invoice_ids)
+      return nil if waiting.empty?
+
+      count = "#{waiting.size} open #{"invoice".pluralize(waiting.size)}"
+      return "#{count} still to switch collection back on for (dry run)" unless @apply
+
+      waiting.each { |invoice_id| Stripe::Invoice.update(invoice_id, { auto_advance: true }, source) }
+      "switched collection back on for #{count}"
+    end
+
+    # The invoices still open with automatic collection off.
+    def awaiting_collection(invoice_ids)
+      invoice_ids.select do |invoice_id|
+        invoice = Stripe::Invoice.retrieve(invoice_id, source)
+        invoice.status == "open" && !invoice.auto_advance
+      end
+    end
+
+    # Switches automatic collection back on for those; returns them.
+    def restore_collection!(invoice_ids)
+      awaiting_collection(invoice_ids).each do |invoice_id|
+        Stripe::Invoice.update(invoice_id, { auto_advance: true }, source)
+      end
     end
 
     def carry_pending_items!(old, target_customer)
@@ -249,20 +315,34 @@ module StripeSplit
       end
     end
 
+    # The discounts for the copy, as [discounts, nil], or [nil, why] when the
+    # copy can't get exactly what is left of one: the customer keeps what they
+    # were promised, no less and no more, or a person decides.
     def carried_discounts(old)
-      Array(old.try(:discounts)).filter_map do |discount|
-        next if discount.is_a?(String)
+      if Array(old.items.data.first.try(:discounts)).any?
+        return [ nil, "has a discount on its plan item; move it by hand" ]
+      end
 
-        coupon = coupon_of(discount)
-        next unless coupon
+      carried = []
+      Array(old.try(:discounts)).each do |discount|
+        coupon = discount.is_a?(String) ? nil : coupon_of(discount)
+        return [ nil, "has a discount it can't read; move it by hand" ] unless coupon
 
         case coupon.duration
-        when "forever" then { coupon: ensure_coupon(coupon, coupon.id) }
+        when "forever"
+          carried << { coupon: ensure_coupon(coupon, coupon.id) }
         when "repeating"
-          months = months_left(discount)
-          { coupon: ensure_coupon(coupon, "#{coupon.id}_#{months}m", months) } if months.positive?
+          months, why = months_to_carry(old, discount)
+          return [ nil, why ] if why
+
+          carried << { coupon: ensure_coupon(coupon, "#{coupon.id}_#{months}m", months) } if months.positive?
+        else
+          # A one-time discount waits for the next invoice, and a new
+          # subscription can spend it on a $0 invoice of its own first.
+          return [ nil, "has a one-time discount still to use; move it after its next invoice" ]
         end
       end
+      [ carried, nil ]
     end
 
     def coupon_of(discount)
@@ -270,11 +350,53 @@ module StripeSplit
       coupon.is_a?(String) ? Stripe::Coupon.retrieve(coupon, source) : coupon
     end
 
-    def months_left(discount)
+    # Stripe takes a limited-time discount off each renewal invoice made before
+    # the discount ends, so what is left of it is the renewals it still covers.
+    # The copy's coupon runs from now for just enough whole months to cover the
+    # same renewals and end before the next one, with RENEWAL_MARGIN to spare
+    # on both sides. Returns [months, nil] (0: nothing left to carry), or
+    # [nil, why] when no whole number of months does that, or the renewal dates
+    # can't be worked out.
+    def months_to_carry(old, discount)
       ends = discount.try(:end)
-      return 0 unless ends
+      return [ nil, "can't tell when its discount ends; move it by hand" ] unless ends
 
-      ((Time.at(ends) - @now) / 1.month.to_i).ceil.clamp(0, 36)
+      ends_at = Time.at(ends).utc
+      renewals = renewals_through(old, ends_at)
+      return [ nil, "can't work out its renewal dates to carry its discount; move it by hand" ] unless renewals
+
+      covered = renewals.count { |at| at < ends_at }
+      return [ 0, nil ] if covered.zero?
+
+      last_covered = renewals[covered - 1]
+      first_uncovered = renewals[covered]
+      start = @now.utc
+      months = (1..MAX_MONTHS).find { |count| start.advance(months: count) > last_covered + RENEWAL_MARGIN }
+      return [ months, nil ] if months && start.advance(months: months) <= first_uncovered - RENEWAL_MARGIN
+
+      [ nil, "its discount can't be carried exactly right now; run again in a few hours, or move it by hand" ]
+    end
+
+    # The old subscription's renewal dates from the next one on, through the
+    # first at or after `through`, the way Stripe schedules them: whole months
+    # from the billing anchor, on the anchor's day or the month's last day. nil
+    # for a price not billed in months or years, or when the dates don't line
+    # up with Stripe's own next renewal.
+    def renewals_through(old, through)
+      item = old.items.data.first
+      recurring = item.price.try(:recurring)
+      step = { "month" => 1, "year" => 12 }[recurring.try(:interval)]
+      return nil unless step
+
+      step *= recurring.try(:interval_count) || 1
+      first = Time.at(trialing?(old) ? old.trial_end : item.current_period_end).utc
+      anchor = Time.at(old.try(:billing_cycle_anchor) || first.to_i).utc
+      offset = ((first.year * 12) + first.month) - ((anchor.year * 12) + anchor.month)
+      return nil unless offset >= 0 && (anchor.advance(months: offset) - first).abs < 60
+
+      dates = [ first ]
+      dates << anchor.advance(months: offset + (dates.size * step)) while dates.last < through && dates.size < MAX_MONTHS
+      dates.last >= through ? dates : nil
     end
 
     # The same coupon on thin.ly's account, made if missing. A repeating one is

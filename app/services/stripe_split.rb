@@ -47,6 +47,9 @@ module StripeSplit
   COPIED_FROM = "copied_from"
   MIGRATED_FROM = "migrated_from"
   CREATED_BY = "thinly_stripe_split"
+  # On a copy whose original is archived: it stays active until every
+  # subscription has moved (Catalog.archive_after_move).
+  ARCHIVE_AFTER_MOVE = "archive_after_move"
 
   module_function
 

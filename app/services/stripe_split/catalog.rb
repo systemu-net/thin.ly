@@ -11,6 +11,12 @@ module StripeSplit
   # the move (today's yearly customers on $90/$290/$990, for instance). Each copy
   # names its original in metadata["copied_from"], which is how the move finds
   # the new price for an old one, and how a rerun skips what is already there.
+  #
+  # Copies stay active even when their original is archived: Stripe creates a
+  # subscription only on an active price and product, and the move creates one
+  # for every customer still on an old price. Those copies get no lookup key,
+  # so checkout never offers them, and archive_after_move archives them once
+  # every subscription has moved.
   class Catalog
     # thin.ly's plan products carry these; LevelCode's never do.
     PLAN_METADATA = %w[links qr_codes].freeze
@@ -56,13 +62,37 @@ module StripeSplit
       @result
     end
 
-    # old price id → new price id, from the copies already in thin.ly's account.
+    # old price id → new price id, from the copies in thin.ly's account that can
+    # still take a new subscription: the active ones.
     def self.price_map(target_opts = StripeSplit.target_opts)
-      prices = Stripe::Price.list({ limit: 100, active: true }, target_opts).auto_paging_each.to_a +
-               Stripe::Price.list({ limit: 100, active: false }, target_opts).auto_paging_each.to_a
-      prices.each_with_object({}) do |price, map|
+      Stripe::Price.list({ limit: 100, active: true }, target_opts).auto_paging_each.each_with_object({}) do |price, map|
         original = price.metadata.to_h.transform_keys(&:to_s)[COPIED_FROM]
         map[original] = price.id if original.present?
+      end
+    end
+
+    # After every subscription has moved: archive the copies of prices and
+    # products that are archived in today's account. Subscriptions on them keep
+    # renewing; nobody new can buy them. Refuses while any thin.ly subscription
+    # is still on today's account, since moving it may need one of them.
+    def self.archive_after_move(apply:, out: $stdout)
+      left = Reconcile.new(since: Time.current, out: out).still_on_old_account
+      if left.any?
+        raise Error, "#{left.size} thin.ly #{"subscription".pluralize(left.size)} still on today's account; " \
+                     "move #{left.size == 1 ? "it" : "them"} first, since the move may need these prices."
+      end
+
+      target = StripeSplit.target_opts
+      # Prices before their products; each list is read in full before anything changes.
+      [ Stripe::Price, Stripe::Product ].sum do |kind|
+        marked = kind.list({ limit: 100, active: true }, target).auto_paging_each.select do |object|
+          object.metadata.to_h.transform_keys(&:to_s)[ARCHIVE_AFTER_MOVE] == "true"
+        end
+        marked.each do |object|
+          out.puts "  #{apply ? "archived" : "would archive"} #{kind.name.demodulize.downcase} #{object.id}"
+          kind.update(object.id, { active: false }, target) if apply
+        end
+        marked.size
       end
     end
 
@@ -111,10 +141,9 @@ module StripeSplit
         statement_descriptor: product.try(:statement_descriptor).presence,
         unit_label: product.try(:unit_label).presence,
         tax_code: id_of(product.try(:tax_code)),
-        active: product.active,
-        metadata: product.metadata.to_h.transform_keys(&:to_s).merge(COPIED_FROM => product.id)
+        metadata: copy_metadata(product)
       }.compact
-      say "  product #{product.name} (#{product.id})#{product.active ? "" : ", archived"}"
+      say "  product #{product.name} (#{product.id})#{archived_note(product)}"
       @result.products += 1
       return "(new product for #{product.id})" unless @apply
 
@@ -135,16 +164,25 @@ module StripeSplit
         tax_behavior: price.try(:tax_behavior).presence,
         # Lookup keys are unique per account, and only the live price holds one.
         lookup_key: (price.try(:lookup_key).presence if price.active),
-        metadata: price.metadata.to_h.transform_keys(&:to_s).merge(COPIED_FROM => price.id)
+        metadata: copy_metadata(price)
       }.compact
       params[:recurring] = { interval: recurring.interval, interval_count: recurring.try(:interval_count) || 1 } if recurring
-      say "  price #{price.try(:lookup_key) || price.try(:nickname) || price.id}: #{format_amount(price)}" \
-          "#{price.active ? "" : ", archived"}"
+      say "  price #{price.try(:lookup_key) || price.try(:nickname) || price.id}: #{format_amount(price)}#{archived_note(price)}"
       @result.prices += 1
       return unless @apply
 
-      created = Stripe::Price.create(params, target)
-      Stripe::Price.update(created.id, { active: false }, target) unless price.active
+      Stripe::Price.create(params, target)
+    end
+
+    # The original's metadata, naming it; a copy of an archived original is
+    # marked to be archived once the move is done.
+    def copy_metadata(object)
+      metadata = object.metadata.to_h.transform_keys(&:to_s).merge(COPIED_FROM => object.id)
+      object.active ? metadata : metadata.merge(ARCHIVE_AFTER_MOVE => "true")
+    end
+
+    def archived_note(object)
+      object.active ? "" : ", archived (its copy stays active until the move is done)"
     end
 
     # The cancel offer's coupon (SaveOffers), so moved subscriptions keep what

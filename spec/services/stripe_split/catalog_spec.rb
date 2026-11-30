@@ -68,7 +68,30 @@ RSpec.describe StripeSplit::Catalog do
       .with(hash_including(product: "prod_new", unit_amount: 28_800, lookup_key: "influencer_year"), target)
     expect(Stripe::Price).to have_received(:create)
       .with(hash_including(product: "prod_new", unit_amount: 29_000, metadata: hash_including("copied_from" => "price_year_old")), target)
-    expect(Stripe::Price).to have_received(:update).with("new_price_year_old", { active: false }, target)
+  end
+
+  it "keeps the copy of an archived price active and without a lookup key, so the move can still use it" do
+    described_class.new(apply: true, out: out).call
+
+    expect(Stripe::Price).to have_received(:create).with(
+      satisfy do |params|
+        params[:unit_amount] == 29_000 && !params.key?(:lookup_key) && !params.key?(:active) &&
+          params[:metadata][StripeSplit::ARCHIVE_AFTER_MOVE] == "true"
+      end,
+      target
+    )
+    expect(Stripe::Price).not_to have_received(:update)
+    expect(out.string).to include("its copy stays active until the move is done")
+  end
+
+  it "keeps the copy of an archived product active too" do
+    allow(plan_product).to receive(:active).and_return(false)
+
+    described_class.new(apply: true, out: out).call
+
+    expect(Stripe::Product).to have_received(:create).with(
+      satisfy { |params| !params.key?(:active) && params[:metadata][StripeSplit::ARCHIVE_AFTER_MOVE] == "true" }, target
+    )
   end
 
   it "gives the portal configuration with cancelling turned off" do
@@ -109,11 +132,50 @@ RSpec.describe StripeSplit::Catalog do
     expect { described_class.new(apply: true, out: out).call }.to raise_error(StripeSplit::Error, /nothing to move/)
   end
 
-  it "maps old price ids to their copies" do
+  it "maps old price ids to their active copies, the ones a subscription can be made on" do
     allow(Stripe::Price).to receive(:list).and_return(
       list(Stripe::Price.construct_from(id: "price_new", metadata: { "copied_from" => "price_old" }))
     )
     expect(described_class.price_map(target)).to eq("price_old" => "price_new")
+    expect(Stripe::Price).to have_received(:list).once.with(hash_including(active: true), target)
+  end
+
+  describe ".archive_after_move" do
+    def marked(kind, id) = kind.construct_from(id: id, metadata: { StripeSplit::ARCHIVE_AFTER_MOVE => "true" })
+
+    before do
+      allow(Stripe::Subscription).to receive(:list).and_return(list)
+      allow(Stripe::Price).to receive(:list)
+        .and_return(list(marked(Stripe::Price, "price_copy_old"), Stripe::Price.construct_from(id: "price_copy_now", metadata: {})))
+      allow(Stripe::Product).to receive(:list).and_return(list(marked(Stripe::Product, "prod_copy_old")))
+      allow(Stripe::Product).to receive(:update)
+    end
+
+    it "archives the copies of archived prices and products once everything has moved" do
+      expect(described_class.archive_after_move(apply: true, out: out)).to eq(2)
+
+      expect(Stripe::Price).to have_received(:update).with("price_copy_old", { active: false }, target)
+      expect(Stripe::Price).not_to have_received(:update).with("price_copy_now", anything, anything)
+      expect(Stripe::Product).to have_received(:update).with("prod_copy_old", { active: false }, target)
+    end
+
+    it "only lists them in a dry run" do
+      expect(described_class.archive_after_move(apply: false, out: out)).to eq(2)
+      expect(Stripe::Price).not_to have_received(:update)
+      expect(out.string).to include("would archive price price_copy_old")
+    end
+
+    it "refuses while a thin.ly subscription is still on today's account" do
+      left = Stripe::Subscription.construct_from(
+        id: "sub_left", customer: "cus_1", status: "active",
+        items: { object: "list", data: [ { price: { lookup_key: "influencer_year" } } ] }
+      )
+      allow(Stripe::Subscription).to receive(:list).and_return(list(left))
+
+      expect { described_class.archive_after_move(apply: true, out: out) }
+        .to raise_error(StripeSplit::Error, /still on today's account/)
+      expect(Stripe::Price).not_to have_received(:update)
+    end
   end
 end
 # rubocop:enable Metrics/BlockLength

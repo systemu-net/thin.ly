@@ -6,9 +6,11 @@
 #   bin/rails thinly:stripe:copy_catalog          # products, prices, coupon, portal → thin.ly's account
 #   bin/rails thinly:stripe:create_endpoints      # thin.ly's two webhook endpoints there
 #   bin/rails thinly:stripe:split_customers       # keep today's customers as LevelCode's (before the split)
+#   bin/rails thinly:stripe:close_checkouts       # expire thin.ly's open checkouts (frozen, before the split)
 #   CARD_MAP=… bin/rails thinly:stripe:move_balances
 #   CARD_MAP=… LIMIT=10 bin/rails thinly:stripe:move_subscriptions
 #   SINCE="2026-12-01 03:00 UTC" bin/rails thinly:stripe:reconcile
+#   bin/rails thinly:stripe:archive_old_prices    # once everything has moved
 #   OUT=tmp/rehearsal_map.csv bin/rails thinly:stripe:rehearsal_copy   # test mode only
 namespace :thinly do
   namespace :stripe do
@@ -41,6 +43,13 @@ namespace :thinly do
       dry_run_note.call
     end
 
+    desc "Cutover, billing frozen, before the split: expire thin.ly's open checkouts and check every completed one arrived"
+    task close_checkouts: :environment do
+      closed = StripeSplit::Checkouts.close(apply: apply.call)
+      dry_run_note.call
+      exit(1) unless closed
+    end
+
     desc "Move thin.ly customers' balances (referral credits) to its own account"
     task move_balances: :environment do
       outcomes = StripeSplit::Balances.new(card_map: StripeSplit::CardMap.load(ENV["CARD_MAP"]), apply: apply.call).call
@@ -62,6 +71,13 @@ namespace :thinly do
     task reconcile: :environment do
       since = Time.zone.parse(ENV.fetch("SINCE") { abort "Set SINCE to when the cutover began." })
       exit(1) unless StripeSplit::Reconcile.new(since: since).call
+    end
+
+    desc "Once everything has moved: archive the copies of prices and products archived in today's account"
+    task archive_old_prices: :environment do
+      count = StripeSplit::Catalog.archive_after_move(apply: apply.call)
+      puts "#{count} #{"copy".pluralize(count)} #{apply.call ? "archived" : "to archive"}"
+      dry_run_note.call
     end
 
     desc "Test mode only: stand in for Stripe's customer copy and write a mapping file (OUT=path)"
