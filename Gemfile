@@ -81,4 +81,4 @@ gem "redis", "~> 6.0"
 gem "aws-sdk-cloudfront", "~> 1.157"
 
 # Checks each creator-page photo before anyone sees it (MediaModeration).
-gem "aws-sdk-rekognition", "~> 1.137"
+gem "aws-sdk-rekognition", "~> 1.149"
