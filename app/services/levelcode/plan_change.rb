@@ -52,7 +52,7 @@ module Levelcode
     end
 
     def call
-      stripe_sub = Stripe::Subscription.retrieve(@subscription_id)
+      stripe_sub = Stripe::Subscription.retrieve(@subscription_id, opts)
       item = stripe_sub.items&.data&.first
       current_price = item&.price
       raise Stripe::InvalidRequestError.new("Subscription has no price item to change", "items") unless current_price
@@ -71,6 +71,11 @@ module Levelcode
 
     private
 
+    # Every call goes to LevelCode's own Stripe account (StripeAccounts).
+    def opts
+      StripeAccounts.levelcode_opts
+    end
+
     # Only a real numeric increase is an upgrade — never prorate-charge off a nil price.
     def upgrade?(current_amount, new_amount)
       !current_amount.nil? && !new_amount.nil? && new_amount > current_amount
@@ -81,9 +86,12 @@ module Levelcode
       release_schedule(stripe_sub)
       Stripe::Subscription.update(
         stripe_sub.id,
-        items: [ { id: item.id, price: @new_price.id } ],
-        proration_behavior: "create_prorations",
-        payment_behavior: "allow_incomplete"
+        {
+          items: [ { id: item.id, price: @new_price.id } ],
+          proration_behavior: "create_prorations",
+          payment_behavior: "allow_incomplete"
+        },
+        opts
       )
     end
 
@@ -96,14 +104,15 @@ module Levelcode
       sched = stripe_sub.respond_to?(:schedule) ? stripe_sub.schedule : nil
       return if sched.blank?
 
-      Stripe::SubscriptionSchedule.release(sched.is_a?(String) ? sched : sched.id)
+      Stripe::SubscriptionSchedule.release(sched.is_a?(String) ? sched : sched.id, {}, opts)
     end
 
     # Attach (or reuse) a subscription schedule so the current price runs to period end and the new (lower)
     # price takes over at the boundary. Returns the DateTime the downgrade takes effect — the end of the
     # period the customer already paid for — for the notification email.
     def schedule_downgrade(stripe_sub, item, current_price)
-      schedule = existing_schedule(stripe_sub) || Stripe::SubscriptionSchedule.create(from_subscription: stripe_sub.id)
+      schedule = existing_schedule(stripe_sub) ||
+                 Stripe::SubscriptionSchedule.create({ from_subscription: stripe_sub.id }, opts)
       phase = current_phase(schedule)
       # The paid-through boundary. A fresh from_subscription schedule stamps it on the phase, but a
       # REUSED schedule's active phase can be OPEN-ENDED (our own final phase carries no end_date, so
@@ -114,25 +123,28 @@ module Levelcode
 
       Stripe::SubscriptionSchedule.update(
         schedule.id,
-        # "release" hands the subscription back to normal billing once the schedule is done; NEVER "cancel",
-        # which would end the subscription at the boundary instead of downgrading it.
-        end_behavior: "release",
-        proration_behavior: "none",
-        phases: [
-          {
-            items: [ { price: current_price.id, quantity: 1 } ],
-            start_date: (phase && phase.start_date) || item.current_period_start,
-            end_date: boundary
-          },
-          {
-            # No start_date → begins exactly when the current phase ends (the paid-through boundary). We pass
-            # no end_date either, but Stripe still gives this final phase ONE billing cycle and then, per
-            # end_behavior, RELEASES the subscription back to normal billing at the new price — where it goes
-            # on renewing indefinitely. So "no end_date" means "one cycle, then released", not "runs forever
-            # on the schedule". Verified against Stripe test mode with a test clock.
-            items: [ { price: @new_price.id, quantity: 1 } ]
-          }
-        ]
+        {
+          # "release" hands the subscription back to normal billing once the schedule is done; NEVER "cancel",
+          # which would end the subscription at the boundary instead of downgrading it.
+          end_behavior: "release",
+          proration_behavior: "none",
+          phases: [
+            {
+              items: [ { price: current_price.id, quantity: 1 } ],
+              start_date: (phase && phase.start_date) || item.current_period_start,
+              end_date: boundary
+            },
+            {
+              # No start_date → begins exactly when the current phase ends (the paid-through boundary). We pass
+              # no end_date either, but Stripe still gives this final phase ONE billing cycle and then, per
+              # end_behavior, RELEASES the subscription back to normal billing at the new price — where it goes
+              # on renewing indefinitely. So "no end_date" means "one cycle, then released", not "runs forever
+              # on the schedule". Verified against Stripe test mode with a test clock.
+              items: [ { price: @new_price.id, quantity: 1 } ]
+            }
+          ]
+        },
+        opts
       )
 
       Time.at(boundary).to_datetime
@@ -144,7 +156,7 @@ module Levelcode
       sched = stripe_sub.respond_to?(:schedule) ? stripe_sub.schedule : nil
       return nil if sched.blank?
 
-      Stripe::SubscriptionSchedule.retrieve(sched.is_a?(String) ? sched : sched.id)
+      Stripe::SubscriptionSchedule.retrieve(sched.is_a?(String) ? sched : sched.id, opts)
     end
 
     # The phase covering "now" — for a fresh from_subscription schedule that's the only phase; for a reused

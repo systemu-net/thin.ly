@@ -336,6 +336,8 @@ Rails.application.routes.draw do
         get   "web_editor",      to: "web_editor#show"     # is there a web edition of the editor, and where (public)
         resources :checkouts,    only: %i[create]
         resources :billings,     only: %i[create]
+        # Events from LevelCode's own Stripe account, after the split (StripeAccounts).
+        post  "stripe_webhooks",  to: "stripe_webhooks#create"
         get   "account/profile",  to: "account#profile"
         get   "account/usage",    to: "account#usage"
         get   "account/activity", to: "account#activity"   # GitHub-style contribution heatmap data

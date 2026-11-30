@@ -2,9 +2,10 @@
 
 # Internal ops notification: a new account was created.
 #
-# Branded LevelCode and rendered without ApplicationMailer's thin.ly "mailer"
-# layout, following LevelcodeAuthMailer / LevelcodeBillingMailer — the template is
-# self-contained so it cannot inherit a link-shortener header and footer.
+# Branded for the product the person signed up through (User#signup_product):
+# thin.ly's sender and name for a thin.ly signup, LevelCode's sender, name and
+# mail login for a LevelCode one. Self-contained, without ApplicationMailer's
+# thin.ly layout.
 class UserMailer < ApplicationMailer
   layout false
 
@@ -13,6 +14,9 @@ class UserMailer < ApplicationMailer
     @email = user.email
     @created_at = user.created_at
     @signup_method = signup_method_for(user)
+    @levelcode = user.levelcode_signup?
+    @product_name = @levelcode ? "LevelCode" : "thin.ly"
+    @product_url = @levelcode ? Levelcode::MailSender.origin : SalesMessages.app_origin
 
     # The point of the referral work: say in the notification itself which
     # channel produced this signup. nil for an organic one.
@@ -21,11 +25,17 @@ class UserMailer < ApplicationMailer
     @handle = referral_handle(@attribution)
     @landing = @attribution&.dig("landing").presence
 
-    mail(
+    message = {
       to: ENV["NOTIFICATION_EMAIL"] || Rails.application.credentials.notification_email,
-      from: ENV["LEVELCODE_MAIL_FROM"].presence || "LevelCode <notifications@thin.ly>",
+      from: @levelcode ? Levelcode::MailSender.from : ApplicationMailer::FROM,
       subject: subject_for(@email, @channel, @handle)
-    )
+    }
+    if @levelcode
+      message[:reply_to] = Levelcode::MailSender.reply_to
+      options = Levelcode::MailSender.delivery_options
+      message[:delivery_method_options] = options if options
+    end
+    mail(message)
   end
 
   private
@@ -44,10 +54,10 @@ class UserMailer < ApplicationMailer
     channel = header_safe(channel)
     handle = header_safe(handle)
 
-    return "New LevelCode signup: #{email}" if channel.blank?
+    return "New #{@product_name} signup: #{email}" if channel.blank?
 
     via = handle.present? ? "#{channel} / #{handle}" : channel
-    "New LevelCode signup via #{via}: #{email}"
+    "New #{@product_name} signup via #{via}: #{email}"
   end
 
   def header_safe(value)

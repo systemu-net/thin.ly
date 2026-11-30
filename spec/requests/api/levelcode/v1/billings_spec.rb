@@ -28,7 +28,8 @@ RSpec.describe "Api::Levelcode::V1::Billings", type: :request do
       post BILLINGS_URL
 
       expect(Stripe::BillingPortal::Session).to have_received(:create).with(
-        hash_including(customer: user.stripe_id, return_url: a_string_matching(%r{/account\z}))
+        hash_including(customer: user.stripe_id, return_url: a_string_matching(%r{/account\z})),
+        levelcode_stripe_opts
       )
     end
 

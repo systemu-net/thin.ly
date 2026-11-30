@@ -80,7 +80,7 @@ module Levelcode
     def provision_from_subscription_id(subscription_id, customer_id, reset_usage: false)
       return if subscription_id.blank?
 
-      stripe_subscription = Stripe::Subscription.retrieve(subscription_id)
+      stripe_subscription = Stripe::Subscription.retrieve(subscription_id, StripeAccounts.levelcode_opts)
       provision_from_stripe_subscription(stripe_subscription, customer_id, reset_usage: reset_usage)
     end
 
@@ -254,8 +254,13 @@ module Levelcode
       lookup_key.present? && Levelcode.plan(lookup_key).present?
     end
 
+    # LevelCode's own customer first. Before the split, today's shared customer
+    # (users.stripe_id) is LevelCode's too, for anyone not yet backfilled.
     def find_user(customer_id)
-      user = User.find_by(stripe_id: customer_id)
+      return nil if customer_id.blank?
+
+      user = User.find_by(levelcode_stripe_id: customer_id)
+      user ||= User.find_by(stripe_id: customer_id) unless StripeAccounts.split?
       Rails.logger.error("[Levelcode::WebhookSync] User not found for stripe customer: #{customer_id}") unless user
       user
     end

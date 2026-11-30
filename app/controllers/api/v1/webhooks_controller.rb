@@ -5,10 +5,9 @@ class Api::V1::WebhooksController < ApplicationController
   def create
     payload = request.body.read
     signature_header = request.env["HTTP_STRIPE_SIGNATURE"]
-    endpoint_secret = ENV["STRIPE_WEBHOOK_SIGNING_SECRET"] || Rails.application.credentials.dig(:stripe_webhook_signing_secret)
 
     begin
-      event = Stripe::Webhook.construct_event(payload, signature_header, endpoint_secret)
+      event, @stripe_account = verify_event(payload, signature_header)
     rescue JSON::ParserError => e
       Rails.logger.error("[Stripe Webhook] JSON Parse Error: #{e.message}")
       return render json: { error: "Invalid payload" }, status: 400
@@ -18,6 +17,13 @@ class Api::V1::WebhooksController < ApplicationController
     end
 
     Rails.logger.info("[Stripe Webhook] Received: #{event.type} (#{event.id})")
+
+    # After the split, LevelCode's account keeps posting here until its endpoint
+    # moves to /api/levelcode/v1/stripe_webhooks. Those events are LevelCode's
+    # alone: thin.ly's handlers must never act on them.
+    if @stripe_account == :levelcode
+      return head(::Levelcode::StripeEvents.process(event) == :retry ? :internal_server_error : :ok)
+    end
 
     # The hard guard (CREATOR_PAGES.md §10): an event from a creator's connected
     # account carries `account`, and is never a thin.ly plan event. A member's
@@ -63,14 +69,19 @@ class Api::V1::WebhooksController < ApplicationController
     # events. Self-filters to product 'levelcode' by Stripe price lookup_key and
     # no-ops for link-shortener subscriptions, so it is safe to call for every
     # event (SPEC §3.7 / DECISIONS D11). Never let it break the primary webhook.
-    begin
-      Levelcode::WebhookSync.call(event)
-    rescue StandardError => e
-      Rails.logger.error("[Stripe Webhook] Levelcode::WebhookSync failed: #{e.message}")
-      # Money-critical: re-raise so create() releases idempotency and Stripe retries, rather than
-      # silently stranding a teardown/provision. (WebhookSync swallows its own Stripe API errors, so
-      # what reaches here is a durable failure — DB/etc. — worth retrying.)
-      raise Levelcode::WebhookSync::SyncError, e.message
+    # Only while the two products share one account: after the split, thin.ly's
+    # account carries no LevelCode plans, and LevelCode's events arrive signed
+    # with LevelCode's secret (see #verify_event).
+    if @stripe_account == :shared
+      begin
+        Levelcode::WebhookSync.call(event)
+      rescue StandardError => e
+        Rails.logger.error("[Stripe Webhook] Levelcode::WebhookSync failed: #{e.message}")
+        # Money-critical: re-raise so create() releases idempotency and Stripe retries, rather than
+        # silently stranding a teardown/provision. (WebhookSync swallows its own Stripe API errors, so
+        # what reaches here is a durable failure — DB/etc. — worth retrying.)
+        raise Levelcode::WebhookSync::SyncError, e.message
+      end
     end
 
     case event.type
@@ -384,10 +395,30 @@ class Api::V1::WebhooksController < ApplicationController
 
   def find_user_by_stripe_id(stripe_customer_id)
     user = User.find_by(stripe_id: stripe_customer_id)
-    unless user
+    if user.nil? && User.exists?(levelcode_stripe_id: stripe_customer_id)
+      # A LevelCode-only customer: its events still pass here while the two
+      # products share one account, and LevelCode's sync has them.
+      Rails.logger.info("[Stripe Webhook] Customer #{stripe_customer_id} is LevelCode's, not thin.ly's")
+    elsif user.nil?
       Rails.logger.error("[Stripe Webhook] User not found for stripe customer: #{stripe_customer_id}")
     end
     user
+  end
+
+  # Which account signed the event. Before the split there is one secret, and
+  # the event is shared: LevelCode's wallet sync and thin.ly's handlers both
+  # see it, as they always have. After it, thin.ly's secret means a thin.ly
+  # event, and LevelCode's secret means one of LevelCode's.
+  def verify_event(payload, signature_header)
+    unless StripeAccounts.split?
+      return [ Stripe::Webhook.construct_event(payload, signature_header, StripeAccounts.thinly_webhook_secret), :shared ]
+    end
+
+    begin
+      [ Stripe::Webhook.construct_event(payload, signature_header, StripeAccounts.thinly_webhook_secret), :thinly ]
+    rescue Stripe::SignatureVerificationError
+      [ Stripe::Webhook.construct_event(payload, signature_header, StripeAccounts.levelcode_webhook_secret), :levelcode ]
+    end
   end
 
   # ─── Product-key routing ────────────────────────────────────────

@@ -159,7 +159,7 @@ blocks the push, open the link it prints and choose "It's used in tests".
 In thin.ly:
 
 ```bash
-LEVELCODE_HOSTS="levelcode.ai,www.levelcode.ai" LEVELCODE_ORIGIN="https://levelcode.ai" bundle exec rspec
+bundle exec rspec
 ```
 
 ```bash
@@ -173,7 +173,9 @@ bin/brakeman --no-pager
 This is the command CI runs. Once A2 is done it should report 0 security
 warnings and exit with 0.
 
-The `LEVELCODE_*` values only work around the local `.env`; CI doesn't need them.
+Specs always use production's LevelCode hosts and no real Stripe keys
+(`spec/support/levelcode_hosts.rb`, `spec/support/stripe_accounts.rb`), whatever
+your shell or `config/application.yml` say.
 
 In onetime, with Node 24.17.0:
 
@@ -308,6 +310,11 @@ It should show 8400, 28800 and 98400.
     `customer.subscription.updated` and `customer.subscription.deleted`.
 
 ### C5. Stripe Connect (tips and memberships)
+
+> **Not on today's account.** thin.ly is moving to a Stripe account of its own
+> (section J), and LevelCode keeps today's. Creators' connected accounts and
+> their members' subscriptions belong to the account they were made on and
+> can't follow thin.ly, so do this step on thin.ly's new account, after J.
 
 1. **Turn on Connect.** Choose **Standard** accounts, then fill in the platform
    profile and branding. Stripe won't create connected accounts until you do.
@@ -595,6 +602,9 @@ prod rails "thinly:creator_pages:enable[sdemian,posts]"
 
 ### G2. Tips
 
+**Only after section J and C5 on thin.ly's own account.** Before that, a
+creator who connects Stripe is tied to LevelCode's account.
+
 ```bash
 eb setenv -e Thinly-env SUPPORT_PAYMENTS_ENABLED=true
 ```
@@ -608,6 +618,8 @@ Then restart Sidekiq.
 4. Refund it in your Stripe dashboard. It drops out of the totals.
 
 ### G3. Memberships on your own page
+
+**Only after section J**, for the same reason as G2.
 
 ```bash
 prod rails "thinly:creator_pages:enable[sdemian,members]"
@@ -683,6 +695,244 @@ D1.
 - Team → Page speed, on phones.
 - The Rekognition line on the AWS bill: about $1 per 1,000 photos.
 
+## J. Move thin.ly to its own Stripe account
+
+Decided on 2026-11-28: **LevelCode keeps today's Stripe account, and thin.ly
+moves to a new one.** This ships as its own deploy after the release (branch
+`feat/separate-accounts`). The same branch gives LevelCode's emails a sender
+and a mail login of their own.
+
+**What people notice afterwards**
+- **thin.ly customers:**
+  - Receipts, invoices, Checkout and the portal say thin.ly.
+  - Each customer keeps their card, price and billing date, and nobody is
+    charged twice.
+- **LevelCode customers:** nothing changes in Stripe. Their emails come from
+  notifications@levelcode.ai.
+- **Each billing portal** shows only its own product.
+
+**How the code behaves**
+- **Until `STRIPE_SPLIT` is on**, everything behaves as it does today: one
+  account, one key, one webhook.
+- **After it:**
+  - thin.ly's calls use `STRIPE_SECRET_KEY`. LevelCode's pass
+    `LEVELCODE_STRIPE_SECRET_KEY` with each request (`StripeAccounts`).
+  - `/api/v1/webhooks` runs thin.ly's handlers for events signed with thin.ly's
+    secret. Events signed with LevelCode's secret go to LevelCode's handler
+    only.
+  - LevelCode also gets its own endpoint, `/api/levelcode/v1/stripe_webhooks`.
+- **The app refuses to boot** with the split on if a key or secret is missing,
+  or if both products share one.
+
+The `thinly:stripe:*` tasks are dry runs unless given `APPLY=1`, and are safe to
+run again. In the production console, pass arguments after the task name, for
+example `prod rails thinly:stripe:copy_catalog APPLY=1`.
+
+### J1. thin.ly's account (Stripe dashboard, about an hour)
+
+1. **Create it in the same organization**, reusing the business details (legal
+   entity sharing).
+2. **Public details:** name "thin.ly", a statement descriptor such as `THIN.LY`,
+   support email support@thin.ly, website https://thin.ly, and logo and colors.
+3. **Customer emails:** copy today's settings. The plan-change code relies on
+   Stripe's "authentication needed" email.
+4. **Custom email domain:** thin.ly (Settings → Emails). Its DNS records go
+   next to Mailgun's.
+5. **Revenue recovery:** Smart Retries on, and "cancel the subscription" after
+   the last retry.
+6. **Connect:** turn it on with Standard accounts, then set the platform name,
+   icon and color to thin.ly's. Its webhook comes in J3.
+
+### J2. LevelCode's mail (Mailgun and DNS)
+
+1. In Mailgun, add the domain levelcode.ai.
+2. On levelcode.ai's DNS, add:
+   - the SPF TXT record (`v=spf1 include:mailgun.org ~all`);
+   - the DKIM TXT record Mailgun shows;
+   - MX `mxa.mailgun.org` and `mxb.mailgun.org`, so replies can arrive;
+   - `_dmarc` TXT `v=DMARC1; p=none`, to start.
+3. Add a route: support@levelcode.ai → your inbox.
+4. Create an SMTP login for levelcode.ai.
+
+### J3. Deploy the branch, then copy the catalog
+
+1. **Merge and deploy `feat/separate-accounts`** the usual way (sections B and
+   D). Nothing changes, because the split is off.
+2. **LevelCode's mail:**
+
+   ```bash
+   eb setenv -e Thinly-env LEVELCODE_SMTP_USER_NAME=postmaster@levelcode.ai LEVELCODE_SMTP_PASSWORD=…
+   ```
+
+   Then restart Sidekiq. Ask LevelCode for a sign-in code: it should come from
+   notifications@levelcode.ai, signed by levelcode.ai.
+3. **thin.ly's new key, for the tasks only:**
+
+   ```bash
+   eb setenv -e Thinly-env THINLY_NEXT_STRIPE_SECRET_KEY=sk_live_…
+   ```
+
+4. **Check both accounts:**
+
+   ```bash
+   prod rails thinly:stripe:check
+   ```
+
+   It should list today's account for both products, and a "Next thin.ly"
+   line naming the new account.
+5. **Copy products, prices, the cancel-offer coupon and the portal settings:**
+
+   ```bash
+   prod rails thinly:stripe:copy_catalog
+   ```
+
+   Read the dry run: thin.ly's plans, every price including the old $90, $290
+   and $990 yearly ones, and nothing of LevelCode's. Then:
+
+   ```bash
+   prod rails thinly:stripe:copy_catalog APPLY=1
+   ```
+
+   Keep the `STRIPE_PORTAL_CONFIGURATION=bpc_…` it prints.
+6. **thin.ly's two webhook endpoints**, pinned to the app's API version:
+
+   ```bash
+   prod rails thinly:stripe:create_endpoints APPLY=1
+   ```
+
+   Keep the two signing secrets it prints. They are shown once.
+7. **Stripe's customer copy:**
+   1. In today's account, go to Customers → Copy customers. Send all customers
+      to thin.ly's account, leaving out expired cards.
+   2. Accept the copy in thin.ly's account.
+   3. When it's done (usually a couple of hours), download the mapping file
+      from Documents and put it on the instance, for example
+      `/tmp/card_map_1.csv`.
+
+### J4. Rehearse against production (dry runs)
+
+```bash
+prod rails thinly:stripe:split_customers
+```
+
+```bash
+prod rails thinly:stripe:move_subscriptions CARD_MAP=/tmp/card_map_1.csv
+```
+
+Every thin.ly plan should say `planned`. Settle each one it skips before the
+cutover:
+- **Overdue or unpaid:** retry the invoice or cancel it, in today's account.
+- **Schedules, tax rates or pending updates:** decide by hand.
+
+### J5. Cutover (a quiet hour, about 45 minutes)
+
+Note the time in UTC when you start; reconcile asks for it.
+
+1. **Freeze thin.ly's billing, and stop Sidekiq on every instance:**
+
+   ```bash
+   eb setenv -e Thinly-env THINLY_BILLING_FROZEN=true
+   ```
+
+   ```bash
+   sudo systemctl stop sidekiq
+   ```
+
+   Checkout, plan changes, cancel offers and the portal now say "Billing is
+   being updated".
+2. **Keep today's customers as LevelCode's:**
+
+   ```bash
+   prod rails thinly:stripe:split_customers APPLY=1
+   ```
+
+3. **Turn the split on.** Copy LevelCode's values from today's account in the
+   dashboard: its secret key, and the signing secret of the endpoint that
+   posts to `/api/v1/webhooks`.
+
+   ```bash
+   eb setenv -e Thinly-env STRIPE_SPLIT=true STRIPE_SECRET_KEY=sk_live_… STRIPE_WEBHOOK_SIGNING_SECRET=whsec_… STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET=whsec_… STRIPE_PORTAL_CONFIGURATION=bpc_… LEVELCODE_STRIPE_SECRET_KEY=sk_live_… LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET=whsec_… THINLY_NEXT_STRIPE_SECRET_KEY=
+   ```
+
+4. **Check the accounts:**
+
+   ```bash
+   prod rails thinly:stripe:check
+   ```
+
+   It must end with "OK: thin.ly and LevelCode bill through separate accounts."
+   If the app won't boot, its log names the missing or shared setting.
+5. **Check the routing:** change the description of a staff customer in each
+   account. The log shows `[Stripe Webhook]` for thin.ly's and
+   `[LevelCode Stripe]` for LevelCode's.
+6. **Second customer copy**, for anyone created since the first: select just
+   those customers. Download its file too, for example `/tmp/card_map_2.csv`.
+7. **Balances** (referral credits):
+
+   ```bash
+   prod rails thinly:stripe:move_balances CARD_MAP=/tmp/card_map_1.csv,/tmp/card_map_2.csv APPLY=1
+   ```
+
+8. **Subscriptions.** A dry run first, then in batches until nothing is left:
+
+   ```bash
+   prod rails thinly:stripe:move_subscriptions CARD_MAP=/tmp/card_map_1.csv,/tmp/card_map_2.csv
+   ```
+
+   ```bash
+   prod rails thinly:stripe:move_subscriptions CARD_MAP=/tmp/card_map_1.csv,/tmp/card_map_2.csv APPLY=1 LIMIT=10
+   ```
+
+9. **Reconcile:**
+
+   ```bash
+   prod rails thinly:stripe:reconcile SINCE="2026-12-01 03:00 UTC"
+   ```
+
+   Nothing of thin.ly's may be left on today's account, and no revenue lines
+   should have been written. If billing emails are waiting in the queue,
+   remove the wrong ones before Sidekiq starts.
+10. **Unfreeze billing, and start Sidekiq on every instance:**
+
+    ```bash
+    eb setenv -e Thinly-env THINLY_BILLING_FROZEN=
+    ```
+
+    ```bash
+    sudo systemctl start sidekiq
+    ```
+
+### J6. After
+
+1. **Check:**
+   - A real purchase of the cheapest plan with your own card, then a refund in
+     thin.ly's dashboard.
+   - Settings → Billing → Update card: the portal says thin.ly and shows only
+     thin.ly's plan.
+   - A LevelCode checkout opens in LevelCode's account.
+   - One email from each product: check the From and the "signed-by" domain.
+2. **Move LevelCode's endpoint:** in today's account, change the URL of the
+   endpoint that posts to `/api/v1/webhooks` to
+   `https://levelcode.ai/api/levelcode/v1/stripe_webhooks`. It keeps its
+   signing secret.
+3. **Archive thin.ly's products** in today's account.
+4. **Tell whoever does the accounts:** on the move day, today's account shows
+   one cancellation per moved plan, and thin.ly's shows one new subscription
+   each.
+5. **Then C5 on thin.ly's account, then G2 and G3.**
+
+### J7. If something goes wrong
+
+- **Before any subscription has moved (J5 step 8):**
+  - Remove `STRIPE_SPLIT`.
+  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SIGNING_SECRET` back to what
+    they were (empty: the credentials hold today's).
+  - Unfreeze.
+- **After some have moved, don't turn the split off:** those plans bill
+  through thin.ly's account now. Fix forward instead. Rerunning
+  `move_subscriptions` finishes a half-done move, and never makes a second copy
+  or charges twice.
+
 ---
 
 ## Appendix: commands on production
@@ -704,6 +954,62 @@ Then run, for example, `prod rails console`, `prod rails db:version` or
 ```bash
 sudo systemctl restart sidekiq
 ```
+
+## Appendix: Development: two addresses
+
+thin.ly and LevelCode each need their own tunnel. The app tells them apart only
+by host, so when `thinly.ngrok.app` is also listed as a LevelCode host, every
+thin.ly page and email link on it lands on LevelCode (`/links` became
+`/ai/links`). Development now refuses to start until they differ
+(`config/initializers/dev_hosts.rb`).
+
+1. **Reserve a second ngrok domain** for LevelCode, for example
+   `levelcode-dev.ngrok.app` (ngrok dashboard → Domains).
+2. **Name both tunnels** in `~/Library/Application Support/ngrok/ngrok.yml`,
+   keeping its authtoken:
+
+   ```yaml
+   version: "3"
+   endpoints:
+     - name: thinly
+       url: https://thinly.ngrok.app
+       upstream:
+         url: 3000
+     - name: levelcode
+       url: https://levelcode-dev.ngrok.app
+       upstream:
+         url: 3000
+   ```
+
+   Then change `ngrok.sh` to `ngrok start thinly levelcode`.
+3. **Remove the `LEVELCODE_HOSTS` and `LEVELCODE_ORIGIN` exports from
+   `~/.zshrc`.** Exported values win over `config/application.yml`.
+4. **Put LevelCode's settings in `config/application.yml`** under
+   `development:`, so tests never see them:
+
+   ```yaml
+   development:
+     LEVELCODE_HOSTS: "levelcode.ai,www.levelcode.ai,levelcode-dev.ngrok.app"
+     LEVELCODE_ORIGIN: "https://levelcode-dev.ngrok.app"
+   ```
+
+5. **Register LevelCode's sign-in callback:** add
+   `https://levelcode-dev.ngrok.app/ai/auth/callback` to the Google and GitHub
+   OAuth apps.
+6. **Restart from a fresh shell.** `Levelcode::Hosts` reads the environment
+   once per process.
+
+**Until the second domain exists**, removing `thinly.ngrok.app` from
+`LEVELCODE_HOSTS` is enough. LevelCode stays reachable at `/ai` on thin.ly's
+tunnel.
+
+**Trying the Stripe split locally:**
+- `STRIPE_SPLIT=true`.
+- `STRIPE_SECRET_KEY`: thin.ly's new account's test key.
+- `LEVELCODE_STRIPE_SECRET_KEY`: today's account's test key.
+- Their webhook secrets, from two `stripe listen` forwarders.
+- `thinly:stripe:rehearsal_copy` stands in for the customer copy, which test
+  mode doesn't have.
 
 ## Appendix: settings added in this release
 
@@ -728,6 +1034,19 @@ sudo systemctl restart sidekiq
 | `SALES_GOAL_ARR`, `SALES_GOAL_DATE`, `EARNING_PAGES_GOAL` | Optional | defaults `1000000`, `2027-11-30`, `20000` | Goals shown in the sales cockpit. |
 | `UPLOADS_STORAGE` | Never in production | — | Development only. |
 | `ORIGIN`, `CONFIRM`, `FROM_STRIPE`, `AWS_PROFILE` | — | — | Arguments for one-off tasks, not app settings. |
+
+**For the move to thin.ly's own Stripe account (section J):**
+
+| Setting | When | Value | What it does |
+|---|---|---|---|
+| `LEVELCODE_SMTP_USER_NAME`, `LEVELCODE_SMTP_PASSWORD` | J3 | Mailgun login for levelcode.ai | LevelCode's emails go out from notifications@levelcode.ai through their own login. Until then they keep today's sender. |
+| `LEVELCODE_MAIL_FROM`, `LEVELCODE_MAIL_REPLY_TO`, `LEVELCODE_SMTP_ADDRESS`, `LEVELCODE_SMTP_DOMAIN` | Optional | — | Override LevelCode's sender, its reply address (default support@levelcode.ai), and its SMTP host and domain (default smtp.mailgun.org, levelcode.ai). |
+| `THINLY_NEXT_STRIPE_SECRET_KEY` | J3, removed at J5 | thin.ly's new key | Lets the tasks reach thin.ly's account before the split. The app ignores it. |
+| `STRIPE_SPLIT` | J5 | `true` | thin.ly bills through its own account. The app won't boot if anything below is missing or shared. |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SIGNING_SECRET`, `STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET`, `STRIPE_PORTAL_CONFIGURATION` | J5 | thin.ly's new account's values | Before the split these fall back to the credentials. After it they must be set. |
+| `LEVELCODE_STRIPE_SECRET_KEY`, `LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET` | J5 | today's account's values | LevelCode's key and webhook secret. Without them it falls back to the credentials. |
+| `THINLY_BILLING_FROZEN` | During J5 only | `true` | Pauses thin.ly's checkout, plan changes, cancel offers and portal. |
+| `APPLY`, `CARD_MAP`, `LIMIT`, `SINCE`, `OUT`, `WEBHOOK_BASE_URL` | — | — | Arguments for the `thinly:stripe:*` tasks. |
 
 **These must still be set, as before:**
 - `REDIS_URL` and `DEV_HOST`;

@@ -79,6 +79,10 @@ module Referrals
   def credit!(user, description)
     return if user.stripe_id.blank?
 
-    Stripe::Customer.create_balance_transaction(user.stripe_id, { amount: -CREDIT_CENTS, currency: "usd", description: description })
+    # After the split the stored customer may be LevelCode's; the credit belongs on thin.ly's.
+    customer_id = StripeAccounts.ensure_thinly_customer!(user)
+    return if customer_id.blank?
+
+    Stripe::Customer.create_balance_transaction(customer_id, { amount: -CREDIT_CENTS, currency: "usd", description: description })
   end
 end

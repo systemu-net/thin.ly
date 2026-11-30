@@ -92,7 +92,8 @@ RSpec.describe "Api::Levelcode::V1::Checkouts", type: :request do
             client_reference_id: user.id,
             success_url: a_string_matching(%r{/account\?checkout=success}),
             cancel_url: a_string_matching(%r{/account\?checkout=cancel})
-          )
+          ),
+          levelcode_stripe_opts
         ).and_return(checkout_session)
 
         post checkout_url, params: { lookup_key: "orbits_pro" }
@@ -113,14 +114,15 @@ RSpec.describe "Api::Levelcode::V1::Checkouts", type: :request do
       before do
         stub_price_list(pro_plus_price)
         allow(user).to receive(:subscriptions).and_return(double("subs", find_by: existing_sub))
-        allow(Stripe::Subscription).to receive(:retrieve).with("sub_existing").and_return(stripe_sub)
+        allow(Stripe::Subscription).to receive(:retrieve).with("sub_existing", levelcode_stripe_opts).and_return(stripe_sub)
         allow(Stripe::Subscription).to receive(:update).and_return(double("updated"))
       end
 
       it "prorates immediately and reports an upgrade" do
         expect(Stripe::Subscription).to receive(:update).with(
           "sub_existing",
-          hash_including(proration_behavior: "create_prorations", items: [ hash_including(price: pro_plus_price_id) ])
+          hash_including(proration_behavior: "create_prorations", items: [ hash_including(price: pro_plus_price_id) ]),
+          levelcode_stripe_opts
         ).and_return(double("updated"))
 
         post checkout_url, params: { lookup_key: "orbits_pro_plus" }
@@ -138,7 +140,7 @@ RSpec.describe "Api::Levelcode::V1::Checkouts", type: :request do
       before do
         stub_price_list(pro_price) # moving DOWN to Pro
         allow(user).to receive(:subscriptions).and_return(double("subs", find_by: existing_sub))
-        allow(Stripe::Subscription).to receive(:retrieve).with("sub_existing").and_return(stripe_sub_on(ultra_price))
+        allow(Stripe::Subscription).to receive(:retrieve).with("sub_existing", levelcode_stripe_opts).and_return(stripe_sub_on(ultra_price))
         stub_schedule
         allow(LevelcodeBillingMailer).to receive(:with)
           .and_return(double("mailer", plan_changed: double("delivery", deliver_later: true)))
@@ -157,7 +159,7 @@ RSpec.describe "Api::Levelcode::V1::Checkouts", type: :request do
       end
 
       it "schedules the switch for the period boundary, keeping the higher tier until then" do
-        expect(Stripe::SubscriptionSchedule).to receive(:create).with(from_subscription: "sub_existing")
+        expect(Stripe::SubscriptionSchedule).to receive(:create).with({ from_subscription: "sub_existing" }, levelcode_stripe_opts)
           .and_return(double("sched", id: "sub_sched_1",
                                       phases: [ double("phase", start_date: 1.day.ago.to_i, end_date: 20.days.from_now.to_i) ]))
         expect(Stripe::SubscriptionSchedule).to receive(:update).with(
@@ -166,7 +168,8 @@ RSpec.describe "Api::Levelcode::V1::Checkouts", type: :request do
             end_behavior: "release",
             phases: [ hash_including(items: [ { price: "price_orbits_ultra", quantity: 1 } ]),
                       hash_including(items: [ { price: pro_price_id, quantity: 1 } ]) ]
-          )
+          ),
+          levelcode_stripe_opts
         ).and_return(double("sched"))
 
         post checkout_url, params: { lookup_key: "orbits_pro" }
@@ -193,7 +196,7 @@ RSpec.describe "Api::Levelcode::V1::Checkouts", type: :request do
       before do
         stub_price_list(pro_price)
         allow(user).to receive(:subscriptions).and_return(double("subs", find_by: existing_sub))
-        allow(Stripe::Subscription).to receive(:retrieve).with("sub_existing").and_return(stripe_sub)
+        allow(Stripe::Subscription).to receive(:retrieve).with("sub_existing", levelcode_stripe_opts).and_return(stripe_sub)
       end
 
       it "returns 422" do
