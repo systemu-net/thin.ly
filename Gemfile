@@ -76,7 +76,7 @@ gem "bcrypt", "3.1.21"
 
 gem "sidekiq-cron", "~> 2.4"
 
-gem "redis", "~> 6.0"
+gem "redis", "~> 6.1"
 
 gem "aws-sdk-cloudfront", "~> 1.157"
 
