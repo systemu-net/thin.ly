@@ -6,7 +6,8 @@
 # email link on it lands on LevelCode instead (/links became /ai/links). So
 # development refuses to start until LevelCode has its own address.
 if Rails.env.development?
-  thinly_host = (URI.parse(ENV["DEV_HOST"].to_s).host.to_s.downcase rescue "")
+  thinly_url = ENV["DEV_HOST"].to_s
+  thinly_host = (URI.parse(thinly_url).host.to_s.downcase rescue "")
   levelcode_hosts = ENV.fetch("LEVELCODE_HOSTS", "levelcode.ai,www.levelcode.ai").split(",").map { |host| host.strip.downcase }
 
   if thinly_host.present? && levelcode_hosts.include?(thinly_host)
@@ -14,12 +15,22 @@ if Rails.env.development?
       DEV_HOST (#{thinly_host}) is also listed in LEVELCODE_HOSTS, so every thin.ly page and
       email link on it would be sent to LevelCode (/ai).
 
-      Give LevelCode an address of its own: point LEVELCODE_ORIGIN at LevelCode's own tunnel,
-      list that host in LEVELCODE_HOSTS instead of #{thinly_host}, and restart.
-      DEPLOY_CHECKLIST.md, "Development: two addresses", has the exact settings.
+      Give LevelCode an address of its own, such as a second tunnel, and set both settings
+      under development: in config/application.yml:
 
-      Until that tunnel exists, removing #{thinly_host} from LEVELCODE_HOSTS is enough:
-      LevelCode stays reachable at /ai on the same address.
+        development:
+          LEVELCODE_HOSTS: "levelcode.ai,www.levelcode.ai,<LevelCode's tunnel host>"
+          LEVELCODE_ORIGIN: "https://<LevelCode's tunnel host>"
+
+      With a single tunnel, keep LevelCode at /ai on #{thinly_host} instead. LEVELCODE_ORIGIN
+      must then be thin.ly's address too; left unset, it sends /ai to levelcode.ai:
+
+        development:
+          LEVELCODE_HOSTS: "levelcode.ai,www.levelcode.ai"
+          LEVELCODE_ORIGIN: "#{thinly_url}"
+
+      Values exported in your shell win over config/application.yml, so unset
+      LEVELCODE_HOSTS and LEVELCODE_ORIGIN there too. Then restart.
     MESSAGE
   end
 end

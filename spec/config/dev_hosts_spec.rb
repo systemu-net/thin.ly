@@ -20,6 +20,14 @@ RSpec.describe "Development host check" do
       .to raise_error(RuntimeError, /DEV_HOST \(thinly\.ngrok\.app\) is also listed in LEVELCODE_HOSTS/)
   end
 
+  it "spells out the settings, keeping /ai on thin.ly's address with a single tunnel" do
+    expect { boot(dev_host: "https://thinly.ngrok.app", levelcode_hosts: "thinly.ngrok.app") }
+      .to raise_error(RuntimeError) { |error|
+        expect(error.message).to include(%(LEVELCODE_ORIGIN: "https://<LevelCode's tunnel host>"))
+        expect(error.message).to include(%(LEVELCODE_ORIGIN: "https://thinly.ngrok.app"))
+      }
+  end
+
   it "starts when each product has an address of its own" do
     expect { boot(dev_host: "https://thinly.ngrok.app", levelcode_hosts: "levelcode.ai,levelcode-dev.ngrok.app") }
       .not_to raise_error
