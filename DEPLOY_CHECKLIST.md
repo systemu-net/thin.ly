@@ -1039,9 +1039,19 @@ thin.ly page and email link on it lands on LevelCode (`/links` became
 6. **Restart from a fresh shell.** `Levelcode::Hosts` reads the environment
    once per process.
 
-**Until the second domain exists**, removing `thinly.ngrok.app` from
-`LEVELCODE_HOSTS` is enough. LevelCode stays reachable at `/ai` on thin.ly's
-tunnel.
+**Until the second domain exists**, keep LevelCode at `/ai` on thin.ly's
+tunnel. Leave `thinly.ngrok.app` out of `LEVELCODE_HOSTS`, and set
+`LEVELCODE_ORIGIN` to thin.ly's tunnel too. Left unset, it sends `/ai` to
+levelcode.ai:
+
+```yaml
+development:
+  LEVELCODE_HOSTS: "levelcode.ai,www.levelcode.ai"
+  LEVELCODE_ORIGIN: "https://thinly.ngrok.app"
+```
+
+LevelCode's sign-in callback is then
+`https://thinly.ngrok.app/ai/auth/callback`.
 
 **Trying the Stripe split locally:**
 - `STRIPE_SPLIT=true`.
