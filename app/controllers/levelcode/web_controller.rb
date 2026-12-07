@@ -198,7 +198,12 @@ module Levelcode
     # Checkout Session, which charged the full new price and could leave a duplicate subscription.
     def checkout
       lookup_key = params[:lookup_key].to_s
-      prices = Stripe::Price.list(lookup_keys: [ lookup_key ], expand: [ "data.product" ])
+      # Only LevelCode's own plans: a thin.ly price bought here would belong to no one.
+      return render_error("plan_unavailable", "That plan is unavailable.", :unprocessable_content) unless Levelcode.plan(lookup_key)
+
+      prices = Stripe::Price.list(
+        { lookup_keys: [ lookup_key ], expand: [ "data.product" ] }, StripeAccounts.levelcode_opts
+      )
       price = prices.data[0]
       return render_error("plan_unavailable", "That plan is unavailable.", :unprocessable_content) unless price
 
@@ -207,12 +212,15 @@ module Levelcode
         change_levelcode_plan(subscription.subscription_id, price)
       else
         session_obj = Stripe::Checkout::Session.create(
-          customer: current_user.stripe_id,
-          mode: "subscription",
-          client_reference_id: current_user.id,
-          line_items: [ { quantity: 1, price: price.id } ],
-          success_url: absolute_url("/ai/account"),
-          cancel_url: absolute_url("/ai/pricing")
+          {
+            customer: Levelcode::StripeCustomer.ensure!(current_user),
+            mode: "subscription",
+            client_reference_id: current_user.id,
+            line_items: [ { quantity: 1, price: price.id } ],
+            success_url: absolute_url("/ai/account"),
+            cancel_url: absolute_url("/ai/pricing")
+          },
+          StripeAccounts.levelcode_opts
         )
         render json: { url: session_obj.url }
       end
@@ -224,8 +232,8 @@ module Levelcode
     # POST /ai/billing  (JSON, authenticate_user!) — Stripe billing portal.
     def billing
       session_obj = Stripe::BillingPortal::Session.create(
-        customer: current_user.stripe_id,
-        return_url: absolute_url("/ai/account")
+        { customer: Levelcode::StripeCustomer.ensure!(current_user), return_url: absolute_url("/ai/account") },
+        StripeAccounts.levelcode_opts
       )
       render json: { url: session_obj.url }
     rescue Stripe::StripeError => e
@@ -419,6 +427,7 @@ module Levelcode
         email: email,
         password: Devise.friendly_token[0, 32],
         terms_accepted: true,
+        signup_product: "levelcode",
         signup_attribution: sanitize_signup_attribution(attribution)
       )
     rescue ActiveRecord::RecordNotUnique

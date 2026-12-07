@@ -92,7 +92,7 @@ module Levelcode
       # /ai/login states "By continuing you agree to the Terms of Service and Privacy Policy"
       # directly above both provider buttons, and `stamp_terms_acceptance` records the version
       # and timestamp so the acceptance is auditable.
-      persisted_or_logged(User.from_google(payload, terms_accepted: true), provider: "google")
+      persisted_or_logged(User.from_google(payload, terms_accepted: true, product: "levelcode"), provider: "google")
     end
 
     # Build the provider `authorize` URL the browser is redirected to. `state` is
@@ -234,7 +234,8 @@ module Levelcode
             uid: uid,
             email: email,
             password: Devise.friendly_token[0, 20],
-            terms_accepted: true
+            terms_accepted: true,
+            signup_product: "levelcode"
           ),
           provider: provider
         )

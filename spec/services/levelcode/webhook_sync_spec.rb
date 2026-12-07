@@ -29,7 +29,7 @@ RSpec.describe Levelcode::WebhookSync do
     let(:session) { double("session", mode: "subscription", subscription: "sub_123", customer: "cus_test123") }
 
     before do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123", levelcode_stripe_opts)
         .and_return(stripe_subscription(lookup_key: "orbits_pro"))
     end
 
@@ -63,7 +63,7 @@ RSpec.describe Levelcode::WebhookSync do
     end
 
     before do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123", levelcode_stripe_opts)
         .and_return(stripe_subscription(lookup_key: "orbits_pro"))
     end
 
@@ -206,6 +206,39 @@ RSpec.describe Levelcode::WebhookSync do
       expect(wallet.input_cap).to eq(10)
       expect(wallet.input_used).to eq(5)
     end
+
+    # After the split thin.ly can hold a different customer (a new one in its own
+    # account); LevelCode's events name LevelCode's customer.
+    it "finds the person by their LevelCode customer, after the split too" do
+      ENV["STRIPE_SPLIT"] = "true"
+      user.update_columns(stripe_id: "cus_thinly_new", levelcode_stripe_id: "cus_test123")
+      CreditWallet.create!(
+        user: user, product: "levelcode", plan_key: "orbits_pro",
+        input_cap: 10, output_cap: 10, input_used: 5, output_used: 5,
+        period_start: 1.day.ago, period_end: 1.month.from_now, overage_policy: "throttle"
+      )
+
+      sub = stripe_subscription(lookup_key: "orbits_pro")
+      allow(sub).to receive(:customer).and_return("cus_test123")
+      described_class.call(event("customer.subscription.deleted", sub))
+
+      expect(CreditWallet.find_by(user: user, product: "levelcode").plan_key).to eq("free")
+    end
+
+    it "after the split, never takes a thin.ly customer for a LevelCode one" do
+      ENV["STRIPE_SPLIT"] = "true"
+      CreditWallet.create!(
+        user: user, product: "levelcode", plan_key: "orbits_pro",
+        input_cap: 10, output_cap: 10, input_used: 5, output_used: 5,
+        period_start: 1.day.ago, period_end: 1.month.from_now, overage_policy: "throttle"
+      )
+
+      sub = stripe_subscription(lookup_key: "orbits_pro")
+      allow(sub).to receive(:customer).and_return("cus_test123") # user.stripe_id, thin.ly's
+      described_class.call(event("customer.subscription.deleted", sub))
+
+      expect(CreditWallet.find_by(user: user, product: "levelcode").plan_key).to eq("orbits_pro")
+    end
   end
 
   describe "non-levelcode events" do
@@ -223,7 +256,7 @@ RSpec.describe Levelcode::WebhookSync do
     let(:session) { double("session", mode: "subscription", subscription: "sub_123", customer: "cus_test123") }
 
     before do
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123", levelcode_stripe_opts)
         .and_return(stripe_subscription(lookup_key: "orbits_pro"))
     end
 
@@ -343,7 +376,7 @@ RSpec.describe Levelcode::WebhookSync do
 
     it "does NOT queue a plan-change email on a renewal (same plan, invoice.paid)" do
       paid_wallet!(plan_key: "orbits_pro", period_end: 1.day.ago)
-      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123")
+      allow(Stripe::Subscription).to receive(:retrieve).with("sub_123", levelcode_stripe_opts)
         .and_return(stripe_subscription(lookup_key: "orbits_pro"))
       invoice = double("invoice",
                        parent: double("parent", subscription_details: double("sd", subscription: "sub_123")),

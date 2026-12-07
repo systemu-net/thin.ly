@@ -94,6 +94,14 @@ class JdenticonGenerator
     image = MiniMagick::Image.open(svg_file.path)
     image.format "png"
     image.resize "#{AVATAR_SIZE}x#{AVATAR_SIZE}"
+    # ImageMagick writes the time into a PNG (tIME, date:create, date:modify).
+    # Without it the same identifier always gives the same bytes, which
+    # AvatarUploads.pattern? relies on where uploads aren't processed. The
+    # time chunks are named as well, in case -strip leaves tIME behind.
+    image.combine_options do |options|
+      options.strip
+      options.define "png:exclude-chunk=date,tIME"
+    end
 
     png_data = image.to_blob
 

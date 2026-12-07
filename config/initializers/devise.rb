@@ -24,7 +24,9 @@ Devise.setup do |config|
   # Configure the e-mail address which will be shown in Devise::Mailer,
   # note that it will be overwritten if you use your own mailer class
   # with default "from" parameter.
-  config.mailer_sender = "thin.ly <notifications@thin.ly>"
+  # Devise keeps ApplicationMailer's From and uses this as the Reply-To, so a
+  # reply to a password email reaches support.
+  config.mailer_sender = "thin.ly <support@thin.ly>"
 
   # Configure the class responsible to send e-mails.
   # config.mailer = 'Devise::Mailer'
