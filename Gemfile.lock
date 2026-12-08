@@ -238,7 +238,7 @@ GEM
       domain_name (~> 0.5)
     i18n (1.15.2)
       concurrent-ruby (~> 1.0)
-    image_processing (2.1.0)
+    image_processing (2.3.0)
     importmap-rails (2.2.3)
       actionpack (>= 6.0.0)
       activesupport (>= 6.0.0)
@@ -596,7 +596,7 @@ DEPENDENCIES
   fog-aws (~> 3.33)
   google-apis-safebrowsing_v4 (~> 0.22.0)
   googleauth (~> 1.17)
-  image_processing (~> 2.1.0)
+  image_processing (~> 2.3.0)
   importmap-rails
   jbuilder
   json (= 2.21.2)
