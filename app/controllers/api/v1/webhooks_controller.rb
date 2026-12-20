@@ -225,22 +225,28 @@ class Api::V1::WebhooksController < ApplicationController
 
   # ─── Subscription Handlers ─────────────────────────────────────
 
-  def handle_subscription_updated(stripe_subscription)
-    return if skip_levelcode?(stripe_subscription, "subscription.updated #{stripe_subscription.id}")
+  def handle_subscription_updated(event_subscription)
+    return if skip_levelcode?(event_subscription, "subscription.updated #{event_subscription.id}")
 
-    user = find_user_by_stripe_id(stripe_subscription.customer)
+    user = find_user_by_stripe_id(event_subscription.customer)
     return unless user
 
-    subscription = Subscription.find_by(subscription_id: stripe_subscription.id) ||
+    subscription = Subscription.find_by(subscription_id: event_subscription.id) ||
                    Subscription.find_by(customer_id: user.stripe_id)
 
     unless subscription
       Rails.logger.error(
-        "[Stripe Webhook] Subscription not found for subscription: #{stripe_subscription.id}, " \
+        "[Stripe Webhook] Subscription not found for subscription: #{event_subscription.id}, " \
         "customer: #{user.stripe_id}"
       )
       return
     end
+
+    # Sync from the subscription as Stripe has it NOW, not from the event's snapshot: Stripe redelivers
+    # a failed event with its original data for up to three days and does not promise event order, so
+    # the snapshot can be a cancellation or an upgrade behind. (The other handlers re-retrieve too.)
+    stripe_subscription = current_subscription(event_subscription)
+    return unless stripe_subscription
 
     # Track cancel_at_period_end changes (set via Stripe billing portal or API)
     was_canceling = subscription.cancel_at_period_end?
@@ -262,6 +268,22 @@ class Api::V1::WebhooksController < ApplicationController
       "[Stripe Webhook] Subscription updated for #{user.email}: " \
       "status=#{stripe_subscription.status}, cancel_at_period_end=#{is_canceling}, id=#{stripe_subscription.id}"
     )
+  end
+
+  # The subscription as Stripe has it now, or nil when there is nothing to sync from: it no longer exists,
+  # or it has ended (customer.subscription.deleted owns that teardown, and syncing it here would hand a
+  # cancelled customer the paid plan's limits again). A transient Stripe error propagates and is retried.
+  def current_subscription(event_subscription)
+    current = Stripe::Subscription.retrieve(event_subscription.id)
+    if current.status.to_s == "canceled"
+      Rails.logger.info("[Stripe Webhook] subscription.updated #{event_subscription.id}: already canceled in Stripe, leaving it to subscription.deleted")
+      return nil
+    end
+
+    current
+  rescue Stripe::InvalidRequestError => e
+    Rails.logger.warn("[Stripe Webhook] subscription.updated #{event_subscription.id}: no longer in Stripe (#{e.message})")
+    nil
   end
 
   def handle_subscription_deleted(stripe_subscription)
