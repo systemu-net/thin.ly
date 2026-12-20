@@ -78,7 +78,7 @@ gem "sidekiq-cron", "~> 2.4"
 
 gem "redis", "~> 6.1"
 
-gem "aws-sdk-cloudfront", "~> 1.157"
+gem "aws-sdk-cloudfront", "~> 1.173"
 
 # Checks each creator-page photo before anyone sees it (MediaModeration).
 gem "aws-sdk-rekognition", "~> 1.149"
