@@ -68,7 +68,7 @@ gem "ostruct", "~> 0.6.3"
 
 gem "octokit", "~> 10.0"
 
-gem "googleauth", "~> 1.17"
+gem "googleauth", "~> 1.18"
 gem "google-apis-safebrowsing_v4", "~> 0.22.0"
 gem "json", "2.21.2"
 gem "bigdecimal", "4.1.3"
