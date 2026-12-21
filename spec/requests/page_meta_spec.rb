@@ -80,12 +80,15 @@ RSpec.describe "Link previews for creator pages", type: :request do
     expect(body).to include("&quot;&gt;&lt;script&gt;")
   end
 
+  # Compared with the shell file itself rather than its wording, which the
+  # front end owns: onetime's update-ui pull requests rewrite it.
   it "leaves every other page's head exactly as it was" do
-    get "/links", headers: { "Accept" => "text/html" }
-    links = response.body
-    get "/pricing-plans", headers: { "Accept" => "text/html" }
+    shell = Rails.root.join("app/views/static/ui.html").read
 
-    expect(links).to include("<title>thin.ly — Short links, QR codes and link analytics</title>")
-    expect(links).not_to include("application/ld+json")
+    %w[/links /pricing-plans].each do |path|
+      get path, headers: { "Accept" => "text/html" }
+
+      expect(response.body).to eq(shell)
+    end
   end
 end

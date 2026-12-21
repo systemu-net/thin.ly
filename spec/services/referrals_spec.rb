@@ -114,6 +114,8 @@ RSpec.describe Referrals do
     }
     event = Stripe::Event.construct_from(id: "evt_ref", object: "event", type: "customer.subscription.updated", data: { object: stripe_sub })
     allow(Stripe::Webhook).to receive(:construct_event).and_return(event)
+    # customer.subscription.updated is synced from Stripe's current state; here that is what was delivered.
+    allow(Stripe::Subscription).to receive(:retrieve).and_return(event.data.object)
 
     app = ActionDispatch::Integration::Session.new(Rails.application)
     app.post "/api/v1/webhooks", params: "{}", headers: { "Content-Type" => "application/json", "Stripe-Signature" => "t=1,v1=x" }

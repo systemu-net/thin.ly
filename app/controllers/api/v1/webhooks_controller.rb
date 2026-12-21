@@ -1,6 +1,33 @@
 class Api::V1::WebhooksController < ApplicationController
   skip_before_action :verify_authenticity_token, only: [ :create ]
 
+  # Database failures a Stripe redelivery can fix: the connection was lost or the pool was
+  # exhausted, a statement timed out or was cancelled, a deadlock or serialization failure rolled the
+  # transaction back, a lock could not be taken. The same event is likely to succeed a little later.
+  # A validation error, a bad statement or a bug would fail the same way every time, so those stay
+  # acknowledged (see #transient_failure?).
+  TRANSIENT_DB_ERRORS = [
+    ActiveRecord::ConnectionNotEstablished, # includes ConnectionTimeoutError
+    ActiveRecord::QueryAborted,             # StatementTimeout, QueryCanceled, AdapterTimeout, ConnectionFailed
+    ActiveRecord::TransactionRollbackError, # Deadlocked, SerializationFailure
+    ActiveRecord::LockWaitTimeout,
+    ActiveRecord::PreparedStatementCacheExpired # a schema change under a running deploy; the cache is cleared
+  ].freeze
+
+  # Rails gives only some PostgreSQL errors a class of their own. The rest arrive as a bare
+  # ActiveRecord::StatementInvalid whose cause is the PG error: a failover or restart (admin shutdown,
+  # writes sent to a node just demoted to a replica, a dead socket) and a database out of disk, memory
+  # or connections. The connection-level entries are defensive (Rails usually maps those itself). A bad
+  # statement (undefined column, syntax error) is not in this list: it would fail every time.
+  TRANSIENT_PG_ERRORS = [
+    PG::ConnectionException,    # SQLSTATE 08xxx
+    PG::OperatorIntervention,   # 57xxx: AdminShutdown, CrashShutdown, CannotConnectNow
+    PG::ReadOnlySqlTransaction, # 25006
+    PG::InsufficientResources,  # 53xxx: DiskFull, OutOfMemory, TooManyConnections
+    PG::UnableToSend,
+    PG::ConnectionBad
+  ].freeze
+
   # POST /api/v1/webhooks — receive webhook events from Stripe
   def create
     payload = request.body.read
@@ -35,9 +62,11 @@ class Api::V1::WebhooksController < ApplicationController
       return head :ok
     end
 
+    claimed = false
     begin
       # Claim idempotency up-front so that only one process handles a given Stripe event.
       ProcessedStripeEvent.mark_as_processed!(event.id, event.type)
+      claimed = true
     rescue ActiveRecord::RecordNotUnique
       Rails.logger.info("[Stripe Webhook] Skipping duplicate: #{event.id}")
       return head :ok
@@ -49,16 +78,55 @@ class Api::V1::WebhooksController < ApplicationController
     # The money-critical wallet sync failed AFTER we claimed idempotency — release the claim so Stripe's
     # retry re-runs it (a non-2xx triggers the retry; bounded by Stripe's ~3-day retry window). Without
     # this, a stranded teardown would leave a canceled wallet fully funded.
-    ProcessedStripeEvent.where(stripe_event_id: event&.id).delete_all
+    release_claim(event) if claimed
     Rails.logger.error("[Stripe Webhook] Wallet sync failed; released idempotency for retry: #{event&.id} (#{e.message})")
     head :internal_server_error
   rescue => e
-    Rails.logger.error("[Stripe Webhook] Unhandled error processing #{event&.type}: #{e.message}")
-    Rails.logger.error(e.backtrace&.first(10)&.join("\n"))
-    head :ok # Always return 200 so Stripe doesn't retry indefinitely
+    if transient_failure?(e) && redelivery_safe?
+      # Stripe or the database was briefly unavailable: the same event will likely succeed on a
+      # redelivery. Release the claim THIS delivery took (so the redelivery is not skipped as a
+      # duplicate) and answer non-2xx. Without this the customer stays charged but not upgraded
+      # until a later billing event — nothing else re-runs the sync.
+      release_claim(event) if claimed
+      Rails.logger.error("[Stripe Webhook] Transient failure processing #{event&.type} (#{event&.id}); asking Stripe to retry: #{e.class}: #{e.message}")
+      head :internal_server_error
+    else
+      Rails.logger.error("[Stripe Webhook] Unhandled error processing #{event&.type}: #{e.message}")
+      Rails.logger.error(e.backtrace&.first(10)&.join("\n"))
+      head :ok # A retry would fail the same way, so don't make Stripe retry for days
+    end
   end
 
   private
+
+  # ─── Retrying ───────────────────────────────────────────────────
+
+  # Worth a redelivery: a transient Stripe failure (network, rate limit, Stripe 5xx — the same list
+  # Levelcode::WebhookSync uses) or a transient database failure. Everything else is permanent.
+  def transient_failure?(error)
+    Levelcode::WebhookSync::TRANSIENT_STRIPE_ERRORS.any? { |klass| error.is_a?(klass) } ||
+      TRANSIENT_DB_ERRORS.any? { |klass| error.is_a?(klass) } ||
+      (error.is_a?(ActiveRecord::StatementInvalid) && TRANSIENT_PG_ERRORS.any? { |klass| error.cause.is_a?(klass) })
+  end
+
+  # A redelivery runs Levelcode::WebhookSync again before anything else. That is harmless only if it
+  # wrote nothing the first time: for a LevelCode subscription's invoice.paid it zeroes the wallet's
+  # metered usage, so replaying the event would forgive whatever the customer spent in between. So a
+  # failure is replayed unless the wallet sync already wrote (@wallet_written); that failure is
+  # acknowledged, as it always was, and the half that failed is a no-op for a LevelCode event anyway.
+  # After the split thin.ly's events skip the wallet sync (#handle_event), so they always replay.
+  def redelivery_safe?
+    !@wallet_written
+  end
+
+  # Un-claims the event so Stripe's redelivery is processed instead of skipped as a duplicate. If the
+  # database is what is failing, this can fail too: the claim then stays and the redelivery will be
+  # skipped (the same gap the LevelCode wallet path has). Log it and still answer non-2xx.
+  def release_claim(event)
+    ProcessedStripeEvent.where(stripe_event_id: event.id).delete_all
+  rescue StandardError => e
+    Rails.logger.error("[Stripe Webhook] Could not release the idempotency claim for #{event&.id}; a redelivery will be skipped as a duplicate: #{e.class}: #{e.message}")
+  end
 
   # ─── Event Router ───────────────────────────────────────────────
 
@@ -74,7 +142,7 @@ class Api::V1::WebhooksController < ApplicationController
     # with LevelCode's secret (see #verify_event).
     if @stripe_account == :shared
       begin
-        Levelcode::WebhookSync.call(event)
+        @wallet_written = Levelcode::WebhookSync.call(event) == true
       rescue StandardError => e
         Rails.logger.error("[Stripe Webhook] Levelcode::WebhookSync failed: #{e.message}")
         # Money-critical: re-raise so create() releases idempotency and Stripe retries, rather than
@@ -161,6 +229,7 @@ class Api::V1::WebhooksController < ApplicationController
 
     stripe_subscription = Stripe::Subscription.retrieve(subscription_id)
     return if skip_levelcode?(stripe_subscription, "checkout #{session.id}")
+    return if skip_ended?(stripe_subscription, "checkout #{session.id}")
 
     subscription = Subscription.find_by(subscription_id: stripe_subscription.id) ||
                    Subscription.find_by(customer_id: user.stripe_id)
@@ -194,6 +263,7 @@ class Api::V1::WebhooksController < ApplicationController
 
     stripe_subscription = Stripe::Subscription.retrieve(subscription_id)
     return if skip_levelcode?(stripe_subscription, "invoice #{invoice.id}")
+    return if skip_ended?(stripe_subscription, "invoice #{invoice.id}")
 
     subscription = Subscription.find_by(customer_id: user.stripe_id)
     unless subscription
@@ -236,22 +306,28 @@ class Api::V1::WebhooksController < ApplicationController
 
   # ─── Subscription Handlers ─────────────────────────────────────
 
-  def handle_subscription_updated(stripe_subscription)
-    return if skip_levelcode?(stripe_subscription, "subscription.updated #{stripe_subscription.id}")
+  def handle_subscription_updated(event_subscription)
+    return if skip_levelcode?(event_subscription, "subscription.updated #{event_subscription.id}")
 
-    user = find_user_by_stripe_id(stripe_subscription.customer)
+    user = find_user_by_stripe_id(event_subscription.customer)
     return unless user
 
-    subscription = Subscription.find_by(subscription_id: stripe_subscription.id) ||
+    subscription = Subscription.find_by(subscription_id: event_subscription.id) ||
                    Subscription.find_by(customer_id: user.stripe_id)
 
     unless subscription
       Rails.logger.error(
-        "[Stripe Webhook] Subscription not found for subscription: #{stripe_subscription.id}, " \
+        "[Stripe Webhook] Subscription not found for subscription: #{event_subscription.id}, " \
         "customer: #{user.stripe_id}"
       )
       return
     end
+
+    # Sync from the subscription as Stripe has it NOW, not from the event's snapshot: Stripe redelivers
+    # a failed event with its original data for up to three days and does not promise event order, so
+    # the snapshot can be a cancellation or an upgrade behind. (The other handlers re-retrieve too.)
+    stripe_subscription = current_subscription(event_subscription)
+    return unless stripe_subscription
 
     # Track cancel_at_period_end changes (set via Stripe billing portal or API)
     was_canceling = subscription.cancel_at_period_end?
@@ -275,6 +351,22 @@ class Api::V1::WebhooksController < ApplicationController
     )
   end
 
+  # The subscription as Stripe has it now, or nil when there is nothing to sync from: it no longer exists,
+  # it has ended (see #skip_ended?), or it now belongs to LevelCode Cloud. The product check has to run on
+  # THIS object, not only on the event's snapshot: the shortener's checkout moves a subscription onto
+  # whatever price it is given, so the one retrieved can be on a LevelCode price the snapshot was not.
+  # A transient Stripe error propagates and is retried.
+  def current_subscription(event_subscription)
+    current = Stripe::Subscription.retrieve(event_subscription.id)
+    context = "subscription.updated #{event_subscription.id}"
+    return nil if skip_levelcode?(current, context) || skip_ended?(current, context)
+
+    current
+  rescue Stripe::InvalidRequestError => e
+    Rails.logger.warn("[Stripe Webhook] subscription.updated #{event_subscription.id}: no longer in Stripe (#{e.message})")
+    nil
+  end
+
   def handle_subscription_deleted(stripe_subscription)
     return if skip_levelcode?(stripe_subscription, "subscription.deleted #{stripe_subscription.id}")
 
@@ -289,13 +381,19 @@ class Api::V1::WebhooksController < ApplicationController
 
     previous_status = subscription.status
     previous_plan = subscription.plan&.name
-    subscription.update(
-      status: "canceled",
-      subscription_id: nil,
-      stripe_price_id: nil,
-      cancel_at_period_end: false
-    )
-    subscription.plan.update(Plan::DEFAULT_PLAN)
+    # One unit: this event finds the row by its subscription_id, which the first update clears. If
+    # the plan reset failed after that, a redelivery would no longer find the row and the customer
+    # would keep the paid plan. (What follows the transaction is not covered: a failure there is
+    # retried, but the redelivery finds nothing left to do.)
+    ActiveRecord::Base.transaction do
+      subscription.update(
+        status: "canceled",
+        subscription_id: nil,
+        stripe_price_id: nil,
+        cancel_at_period_end: false
+      )
+      subscription.plan&.update(Plan::DEFAULT_PLAN) # a row with no plan still cancels
+    end
     record_revenue(subscription, 0, previous_status, plan: previous_plan, details: stripe_subscription)
     PaymentRecovery.stopped!(subscription)
 
@@ -445,6 +543,19 @@ class Api::V1::WebhooksController < ApplicationController
     true
   end
 
+  # `return if skip_ended?(sub, context)` — for the handlers that sync from a subscription they just
+  # retrieved (checkout, invoice.paid, subscription.updated). Stripe redelivers a failed event for up to
+  # three days, so the customer may have cancelled since: customer.subscription.deleted has then cleared
+  # the subscription id and put the plan back on Free, and Stripe still returns the ended subscription.
+  # Syncing it would write its id and the paid plan's limits onto a cancelled customer (and a "payment
+  # received" email after the cancellation one). Teardown belongs to subscription.deleted alone.
+  def skip_ended?(stripe_subscription, context)
+    return false unless stripe_subscription.status.to_s == "canceled"
+
+    Rails.logger.info("[Stripe Webhook] #{context}: subscription #{stripe_subscription.id} has ended in Stripe — customer.subscription.deleted owns that, skipping sync")
+    true
+  end
+
   # Same guard for handlers that only hold a subscription id (the payment-failure / action-required
   # paths). Retrieves the subscription to read its lookup_key. Fails OPEN to the shortener path on a
   # missing id or any Stripe error — a possibly-misbranded dunning email beats dropping the notice.
@@ -477,6 +588,12 @@ class Api::V1::WebhooksController < ApplicationController
     begin
       metadata = Stripe::Product.retrieve(stripe_product).metadata.as_json
     rescue Stripe::StripeError => e
+      # Nothing has been written yet. A transient failure goes up to #create, which answers 500 so
+      # Stripe redelivers the event and the plan limits are applied then; swallowing it here left the
+      # customer charged, "active" and on the old plan until a later billing event. A permanent one
+      # (no such product, bad key) is logged, and the subscription's own data still syncs below.
+      raise if transient_failure?(e)
+
       Rails.logger.error("[Stripe Webhook] Could not retrieve product #{stripe_product}: #{e.message}")
     end
 

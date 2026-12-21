@@ -241,6 +241,73 @@ RSpec.describe Levelcode::WebhookSync do
     end
   end
 
+  # The webhook controller replays a failed event only if the wallet sync did NOT write: running it
+  # twice would zero a wallet's metered usage again on an invoice.paid. So `call` says whether it wrote.
+  describe "what #call returns (whether a wallet was written)" do
+    let(:paid_wallet) do
+      CreditWallet.create!(
+        user: user, product: "levelcode", plan_key: "orbits_pro",
+        input_cap: 10, output_cap: 10, input_used: 5, output_used: 5,
+        period_start: 1.day.ago, period_end: 1.month.from_now, overage_policy: "throttle"
+      )
+    end
+
+    def with_customer(sub)
+      allow(sub).to receive(:customer).and_return("cus_test123")
+      sub
+    end
+
+    it "is true after provisioning from checkout.session.completed" do
+      allow(Stripe::Subscription).to receive(:retrieve).and_return(stripe_subscription(lookup_key: "orbits_pro"))
+      session = double("session", mode: "subscription", subscription: "sub_123", customer: "cus_test123")
+      expect(described_class.call(event("checkout.session.completed", session))).to be(true)
+    end
+
+    it "is true after resetting a wallet on invoice.paid" do
+      paid_wallet
+      allow(Stripe::Subscription).to receive(:retrieve).and_return(stripe_subscription(lookup_key: "orbits_pro"))
+      invoice = double("invoice", parent: double("parent", subscription_details: double("sd", subscription: "sub_123")), customer: "cus_test123")
+      expect(described_class.call(event("invoice.paid", invoice))).to be(true)
+    end
+
+    it "is true after re-provisioning on customer.subscription.updated" do
+      paid_wallet
+      sub = with_customer(stripe_subscription(lookup_key: "orbits_pro_plus"))
+      expect(described_class.call(event("customer.subscription.updated", sub))).to be(true)
+    end
+
+    it "is true after tearing a wallet down on customer.subscription.deleted" do
+      paid_wallet
+      sub = with_customer(stripe_subscription(lookup_key: "orbits_pro"))
+      expect(described_class.call(event("customer.subscription.deleted", sub))).to be(true)
+    end
+
+    it "is not true when the deleted subscription has no wallet to tear down" do
+      sub = with_customer(stripe_subscription(lookup_key: "orbits_pro"))
+      expect(described_class.call(event("customer.subscription.deleted", sub))).not_to be(true)
+    end
+
+    it "is not true for a link-shortener subscription" do
+      sub = with_customer(stripe_subscription(lookup_key: "creator_monthly"))
+      expect(described_class.call(event("customer.subscription.updated", sub))).not_to be(true)
+    end
+
+    it "is not true for a subscription that is not active (nothing is provisioned)" do
+      paid_wallet
+      sub = with_customer(stripe_subscription(lookup_key: "orbits_pro", status: "past_due"))
+      expect(described_class.call(event("customer.subscription.updated", sub))).not_to be(true)
+    end
+
+    it "is not true for a checkout that is not a subscription" do
+      session = double("session", mode: "payment", subscription: nil, customer: "cus_test123")
+      expect(described_class.call(event("checkout.session.completed", session))).not_to be(true)
+    end
+
+    it "is not true for an event it does not handle" do
+      expect(described_class.call(event("customer.updated", double("customer")))).not_to be(true)
+    end
+  end
+
   describe "non-levelcode events" do
     it "no-ops for a linkly-product subscription (unknown lookup_key)" do
       sub = stripe_subscription(lookup_key: "creator_monthly")

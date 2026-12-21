@@ -11,8 +11,8 @@ gem "figaro", "~> 1.3"
 gem "fog-aws", "~> 3.33"
 gem "mini_magick", "~> 5.4"
 gem "puma", ">= 5.0"
-gem "anthropic", "~> 1.80"
-gem "aws-sdk-s3", "~> 1.233"
+gem "anthropic", "~> 2.14"
+gem "aws-sdk-s3", "~> 1.246"
 gem "rack-cors", "~> 3.0"
 gem "rails", "~> 7.2.3"
 gem "rest-client", "~> 2.1"
@@ -37,7 +37,7 @@ gem "turbo-rails"
 gem "tzinfo-data", platforms: %i[ windows jruby ]
 
 # Use Active Storage variants [https://guides.rubyonrails.org/active_storage_overview.html#transforming-images]
-gem "image_processing", "~> 2.1.0"
+gem "image_processing", "~> 2.3.0"
 
 group :development, :test do
   gem "annotate", "~> 3.2"
@@ -50,7 +50,7 @@ group :development, :test do
   gem "factory_bot_rails", "~> 6.5"
 
   gem "rails-controller-testing", "~> 1.0"
-  gem "rspec-rails", "~> 8.0"
+  gem "rspec-rails", "~> 8.1"
   # Omakase Ruby styling [https://github.com/rails/rubocop-rails-omakase/]
   gem "rubocop-rails-omakase", require: false
 end
@@ -76,9 +76,9 @@ gem "bcrypt", "3.1.21"
 
 gem "sidekiq-cron", "~> 2.4"
 
-gem "redis", "~> 6.0"
+gem "redis", "~> 6.1"
 
-gem "aws-sdk-cloudfront", "~> 1.157"
+gem "aws-sdk-cloudfront", "~> 1.173"
 
 # Checks each creator-page photo before anyone sees it (MediaModeration).
-gem "aws-sdk-rekognition", "~> 1.137"
+gem "aws-sdk-rekognition", "~> 1.149"
