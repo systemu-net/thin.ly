@@ -734,6 +734,38 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
         end
       end
 
+      # The shortener's checkout takes any lookup key and moves the subscription onto that price, so a
+      # shortener subscription can end up on a LevelCode price. The event's snapshot is still the shortener
+      # price; what is synced is the retrieved subscription, so the product check applies to that one.
+      context "when the subscription has since been switched to a LevelCode price" do
+        let(:current) { build_stripe_subscription(lookup_key: "orbits_pro", price_id: "price_levelcode") }
+
+        before { allow(Stripe::Subscription).to receive(:retrieve).and_return(current) }
+
+        it "leaves the shortener subscription and plan alone (LevelCode's wallet is not this handler's)" do
+          post_stripe_webhook(event)
+          expect(response).to have_http_status(:ok)
+          expect(subscription.reload.stripe_price_id).to be_nil
+          expect(subscription.status).to eq("active")
+          expect(plan.reload.name).to eq(Plan::DEFAULT_PLAN[:name])
+          expect(ActionMailer::Base.deliveries).to be_empty
+        end
+      end
+
+      # A LevelCode subscription's own updates are frequent, and LevelCode's wallet sync reads them from the
+      # event. The shortener handler must turn them away on the snapshot, before spending a Stripe call.
+      context "when the event itself is a LevelCode Cloud subscription's" do
+        let(:snapshot) { build_stripe_subscription(lookup_key: "orbits_pro", price_id: "price_levelcode") }
+
+        it "answers 200 without retrieving the subscription, and leaves the shortener subscription alone" do
+          post_stripe_webhook(event)
+          expect(response).to have_http_status(:ok)
+          expect(Stripe::Subscription).not_to have_received(:retrieve)
+          expect(subscription.reload.stripe_price_id).to be_nil
+          expect(plan.reload.name).to eq(Plan::DEFAULT_PLAN[:name])
+        end
+      end
+
       context "when Stripe cannot be reached for the current state" do
         before { allow(Stripe::Subscription).to receive(:retrieve).and_raise(Stripe::APIConnectionError, "Connection refused") }
 
@@ -755,6 +787,195 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
           post_stripe_webhook(event)
           expect(response).to have_http_status(:ok)
           expect(subscription.reload.stripe_price_id).to be_nil
+        end
+      end
+    end
+
+    # Stripe redelivers a failed checkout or invoice.paid event for up to three days. By then the customer
+    # may have cancelled, and customer.subscription.deleted has already put the row back on Free. These
+    # handlers read the subscription as it is now; one that has ended must not be synced, or the paid
+    # plan's limits and the subscription id come back on a cancelled customer.
+    describe "a retried event whose subscription has since been cancelled" do
+      let(:ended) { build_stripe_subscription(status: "canceled") }
+
+      before do
+        user
+        subscription
+        plan
+        # customer.subscription.deleted was processed in between: cancelled, no subscription id, on Free.
+        subscription.update_columns(status: "canceled", subscription_id: nil, stripe_price_id: nil)
+        stub_stripe_api(stripe_sub: ended)
+        ActionMailer::Base.deliveries.clear
+      end
+
+      shared_examples "an event that leaves a cancelled subscription alone" do
+        it "answers 200 and does not give the paid plan back" do
+          post_stripe_webhook(event)
+          expect(response).to have_http_status(:ok)
+          expect(subscription.reload.status).to eq("canceled")
+          expect(subscription.subscription_id).to be_nil
+          expect(subscription.stripe_price_id).to be_nil
+          expect(plan.reload.name).to eq(Plan::DEFAULT_PLAN[:name])
+          expect(plan.links).to eq(Plan::DEFAULT_PLAN[:links])
+        end
+
+        it "sends no welcome, receipt or renewal email" do
+          post_stripe_webhook(event)
+          expect(ActionMailer::Base.deliveries).to be_empty
+        end
+
+        it "does not record a payment recovery" do
+          allow(PaymentRecovery).to receive(:recovered!)
+          post_stripe_webhook(event)
+          expect(PaymentRecovery).not_to have_received(:recovered!)
+        end
+      end
+
+      context "checkout.session.completed" do
+        let(:event) { build_event("checkout.session.completed", build_checkout_session) }
+
+        include_examples "an event that leaves a cancelled subscription alone"
+      end
+
+      context "checkout.session.async_payment_succeeded" do
+        let(:event) { build_event("checkout.session.async_payment_succeeded", build_checkout_session) }
+
+        include_examples "an event that leaves a cancelled subscription alone"
+      end
+
+      context "invoice.paid for a renewal" do
+        let(:event) { build_event("invoice.paid", build_invoice(billing_reason: "subscription_cycle")) }
+
+        include_examples "an event that leaves a cancelled subscription alone"
+      end
+
+      context "invoice.paid for a first payment" do
+        let(:event) { build_event("invoice.paid", build_invoice(billing_reason: "subscription_create")) }
+
+        include_examples "an event that leaves a cancelled subscription alone"
+      end
+
+      context "invoice.payment_succeeded" do
+        let(:event) { build_event("invoice.payment_succeeded", build_invoice) }
+
+        include_examples "an event that leaves a cancelled subscription alone"
+      end
+
+      # The whole sequence, as it happens: the first delivery fails on a Stripe hiccup and is released for
+      # retry; the customer cancels before Stripe redelivers it.
+      context "when the cancellation lands between a failed delivery and its redelivery" do
+        let(:live)          { build_stripe_subscription }
+        let(:invoice_event) { build_event("invoice.paid", build_invoice(billing_reason: "subscription_cycle")) }
+        let(:deleted_event) { build_event("customer.subscription.deleted", build_stripe_subscription(status: "canceled")) }
+
+        before do
+          subscription.update_columns(status: "active", subscription_id: stripe_subscription_id, stripe_price_id: "price_test123")
+          plan.update!(name: "Pro", links: 200, qr_codes: 100, brand_pages: 10, campaigns: 5) # a paying customer
+          stub_stripe_api(stripe_sub: live)
+        end
+
+        it "leaves the customer cancelled and on Free" do
+          allow(Stripe::Product).to receive(:retrieve).and_raise(Stripe::APIConnectionError, "Connection refused")
+          post_stripe_webhook(invoice_event)
+          expect(response).to have_http_status(:internal_server_error)
+          expect(ProcessedStripeEvent.exists?(stripe_event_id: invoice_event.id)).to be(false) # released for the retry
+
+          post_stripe_webhook(deleted_event)
+          expect(response).to have_http_status(:ok)
+          expect(subscription.reload.status).to eq("canceled")
+          expect(plan.reload.name).to eq(Plan::DEFAULT_PLAN[:name]) # Pro until the cancellation, Free after
+
+          ActionMailer::Base.deliveries.clear
+          stub_stripe_api(stripe_sub: ended)
+          post_stripe_webhook(invoice_event)
+
+          expect(response).to have_http_status(:ok)
+          expect(ProcessedStripeEvent.exists?(stripe_event_id: invoice_event.id)).to be(true) # the redelivery ran
+          expect(subscription.reload.status).to eq("canceled")
+          expect(subscription.subscription_id).to be_nil
+          expect(subscription.stripe_price_id).to be_nil
+          expect(plan.reload.name).to eq(Plan::DEFAULT_PLAN[:name])
+          expect(ActionMailer::Base.deliveries).to be_empty
+        end
+      end
+
+      # Stripe's state decides, not the local row: a customer who cancelled and then subscribed again has a
+      # row that belongs to the NEW subscription, and a stale event for the old one finds that row by
+      # customer id. It must leave it alone.
+      context "when the customer has since subscribed again (the row belongs to a newer subscription)" do
+        before do
+          subscription.update_columns(status: "active", subscription_id: "sub_new", stripe_price_id: "price_new")
+          plan.update!(name: "Business", links: 1000, qr_codes: 500, brand_pages: 50, campaigns: 10)
+        end
+
+        shared_examples "an event for the old subscription" do
+          it "keeps the newer subscription and its plan" do
+            post_stripe_webhook(event)
+            expect(response).to have_http_status(:ok)
+            expect(subscription.reload.subscription_id).to eq("sub_new")
+            expect(subscription.stripe_price_id).to eq("price_new")
+            expect(subscription.status).to eq("active")
+            expect(plan.reload.name).to eq("Business")
+            expect(ActionMailer::Base.deliveries).to be_empty
+          end
+        end
+
+        context "checkout.session.completed" do
+          let(:event) { build_event("checkout.session.completed", build_checkout_session) }
+
+          include_examples "an event for the old subscription"
+        end
+
+        context "invoice.paid" do
+          let(:event) { build_event("invoice.paid", build_invoice(billing_reason: "subscription_cycle")) }
+
+          include_examples "an event for the old subscription"
+        end
+      end
+
+      # "Ended" means Stripe's "canceled" and nothing else: a trial or a card that is failing is a live
+      # subscription whose payment still has to be recorded.
+      context "when the retrieved subscription is live but not 'active'" do
+        before { subscription.update_columns(status: "active", subscription_id: stripe_subscription_id) }
+
+        shared_examples "syncs a live subscription" do |status|
+          it "syncs it when Stripe reports #{status}" do
+            stub_stripe_api(stripe_sub: build_stripe_subscription(status: status))
+            post_stripe_webhook(event)
+            expect(response).to have_http_status(:ok)
+            expect(subscription.reload.status).to eq(status)
+            expect(subscription.stripe_price_id).to eq("price_test123")
+            expect(plan.reload.name).to eq("Pro")
+          end
+        end
+
+        context "checkout.session.completed" do
+          let(:event) { build_event("checkout.session.completed", build_checkout_session) }
+
+          %w[trialing past_due].each { |status| include_examples "syncs a live subscription", status }
+        end
+
+        context "invoice.paid" do
+          let(:event) { build_event("invoice.paid", build_invoice(billing_reason: "subscription_cycle")) }
+
+          %w[trialing past_due].each { |status| include_examples "syncs a live subscription", status }
+        end
+      end
+
+      # The guard is about an ENDED subscription. One that is only set to end later is still live: it was
+      # paid for, and it keeps its plan until the period closes.
+      context "when the subscription is only set to cancel at the end of the period" do
+        let(:ended) { build_stripe_subscription(status: "active", cancel_at_period_end: true) }
+        let(:event) { build_event("invoice.paid", build_invoice(billing_reason: "subscription_cycle")) }
+
+        before { subscription.update_columns(status: "active", subscription_id: stripe_subscription_id) }
+
+        it "still syncs the payment" do
+          post_stripe_webhook(event)
+          expect(response).to have_http_status(:ok)
+          expect(subscription.reload.stripe_price_id).to eq("price_test123")
+          expect(subscription.cancel_at_period_end).to eq(true)
+          expect(plan.reload.name).to eq("Pro")
         end
       end
     end

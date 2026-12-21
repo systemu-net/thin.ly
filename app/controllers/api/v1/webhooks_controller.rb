@@ -217,6 +217,7 @@ class Api::V1::WebhooksController < ApplicationController
 
     stripe_subscription = Stripe::Subscription.retrieve(subscription_id)
     return if skip_levelcode?(stripe_subscription, "checkout #{session.id}")
+    return if skip_ended?(stripe_subscription, "checkout #{session.id}")
 
     subscription = Subscription.find_by(subscription_id: stripe_subscription.id) ||
                    Subscription.find_by(customer_id: user.stripe_id)
@@ -250,6 +251,7 @@ class Api::V1::WebhooksController < ApplicationController
 
     stripe_subscription = Stripe::Subscription.retrieve(subscription_id)
     return if skip_levelcode?(stripe_subscription, "invoice #{invoice.id}")
+    return if skip_ended?(stripe_subscription, "invoice #{invoice.id}")
 
     subscription = Subscription.find_by(customer_id: user.stripe_id)
     unless subscription
@@ -338,14 +340,14 @@ class Api::V1::WebhooksController < ApplicationController
   end
 
   # The subscription as Stripe has it now, or nil when there is nothing to sync from: it no longer exists,
-  # or it has ended (customer.subscription.deleted owns that teardown, and syncing it here would hand a
-  # cancelled customer the paid plan's limits again). A transient Stripe error propagates and is retried.
+  # it has ended (see #skip_ended?), or it now belongs to LevelCode Cloud. The product check has to run on
+  # THIS object, not only on the event's snapshot: the shortener's checkout moves a subscription onto
+  # whatever price it is given, so the one retrieved can be on a LevelCode price the snapshot was not.
+  # A transient Stripe error propagates and is retried.
   def current_subscription(event_subscription)
     current = Stripe::Subscription.retrieve(event_subscription.id)
-    if current.status.to_s == "canceled"
-      Rails.logger.info("[Stripe Webhook] subscription.updated #{event_subscription.id}: already canceled in Stripe, leaving it to subscription.deleted")
-      return nil
-    end
+    context = "subscription.updated #{event_subscription.id}"
+    return nil if skip_levelcode?(current, context) || skip_ended?(current, context)
 
     current
   rescue Stripe::InvalidRequestError => e
@@ -506,6 +508,19 @@ class Api::V1::WebhooksController < ApplicationController
     return false unless levelcode_subscription?(stripe_subscription)
 
     Rails.logger.info("[Stripe Webhook] #{context}: LevelCode Cloud subscription — owned by Levelcode::WebhookSync, skipping shortener sync")
+    true
+  end
+
+  # `return if skip_ended?(sub, context)` — for the handlers that sync from a subscription they just
+  # retrieved (checkout, invoice.paid, subscription.updated). Stripe redelivers a failed event for up to
+  # three days, so the customer may have cancelled since: customer.subscription.deleted has then cleared
+  # the subscription id and put the plan back on Free, and Stripe still returns the ended subscription.
+  # Syncing it would write its id and the paid plan's limits onto a cancelled customer (and a "payment
+  # received" email after the cancellation one). Teardown belongs to subscription.deleted alone.
+  def skip_ended?(stripe_subscription, context)
+    return false unless stripe_subscription.status.to_s == "canceled"
+
+    Rails.logger.info("[Stripe Webhook] #{context}: subscription #{stripe_subscription.id} has ended in Stripe — customer.subscription.deleted owns that, skipping sync")
     true
   end
 
