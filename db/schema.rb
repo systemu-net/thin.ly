@@ -984,9 +984,12 @@ ActiveRecord::Schema[7.2].define(version: 2026_11_29_120002) do
     t.datetime "activity_emailed_at"
     t.datetime "avatar_uploaded_at"
     t.datetime "email_verified_at"
+    t.string "levelcode_stripe_id"
+    t.string "signup_product", default: "thinly", null: false
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["jti"], name: "index_users_on_jti", unique: true
     t.index ["last_seen_at"], name: "index_users_on_last_seen_at"
+    t.index ["levelcode_stripe_id"], name: "index_users_on_levelcode_stripe_id"
     t.index ["onboarding"], name: "index_users_on_onboarding"
     t.index ["provider", "uid"], name: "index_users_on_provider_and_uid", unique: true
     t.index ["reset_password_token"], name: "index_users_on_reset_password_token", unique: true

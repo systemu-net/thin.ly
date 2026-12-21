@@ -504,7 +504,7 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
         it "retries invoice.paid when the handler's Stripe lookup fails (the wallet sync's succeeded)" do
           event = build_event("invoice.paid", build_invoice(billing_reason: "subscription_cycle"))
           calls = [ -> { stripe_sub }, -> { raise Stripe::RateLimitError, "Too many requests" } ]
-          allow(Stripe::Subscription).to receive(:retrieve).and_invoke(*calls.map { |c| ->(_id) { c.call } })
+          allow(Stripe::Subscription).to receive(:retrieve).and_invoke(*calls.map { |c| ->(_id, *) { c.call } })
 
           post_stripe_webhook(event)
           expect(response).to have_http_status(:internal_server_error)
@@ -630,9 +630,10 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
 
       before do
         subscription
-        # First call: WebhookSync reads the subscription. Second: the shortener handler reads it again.
+        # First call: WebhookSync reads the subscription (passing LevelCode's request options). Second:
+        # the shortener handler reads it again.
         calls = [ -> { levelcode_sub }, -> { raise Stripe::APIConnectionError, "Connection refused" } ]
-        allow(Stripe::Subscription).to receive(:retrieve).and_invoke(*calls.map { |c| ->(_id) { c.call } })
+        allow(Stripe::Subscription).to receive(:retrieve).and_invoke(*calls.map { |c| ->(_id, *) { c.call } })
       end
 
       it "acknowledges the event and keeps the claim: the wallet sync already ran" do

@@ -8,10 +8,13 @@ module Api
         # POST /api/levelcode/v1/billings
         def create
           begin
-            session = Stripe::BillingPortal::Session.create({
-              customer: current_user.stripe_id,
-              return_url: "#{site_origin}/account"
-            })
+            session = Stripe::BillingPortal::Session.create(
+              {
+                customer: ::Levelcode::StripeCustomer.ensure!(current_user),
+                return_url: "#{site_origin}/account"
+              },
+              StripeAccounts.levelcode_opts
+            )
           rescue => e
             return render json: { error: { code: "stripe_error", message: e.message } }, status: :bad_request
           end

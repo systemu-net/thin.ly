@@ -23,12 +23,14 @@
 #  reset_password_token      :string
 #  role                      :string           default("member"), not null
 #  signup_attribution        :jsonb
+#  signup_product            :string           default("thinly"), not null
 #  terms_accepted            :boolean          default(FALSE), not null
 #  terms_accepted_at         :datetime
 #  terms_accepted_version    :string
 #  uid                       :string
 #  created_at                :datetime         not null
 #  updated_at                :datetime         not null
+#  levelcode_stripe_id       :string
 #  stripe_id                 :string
 #
 # Indexes
@@ -36,6 +38,7 @@
 #  index_users_on_email                 (email) UNIQUE
 #  index_users_on_jti                   (jti) UNIQUE
 #  index_users_on_last_seen_at          (last_seen_at)
+#  index_users_on_levelcode_stripe_id   (levelcode_stripe_id)
 #  index_users_on_onboarding            (onboarding)
 #  index_users_on_provider_and_uid      (provider,uid) UNIQUE
 #  index_users_on_reset_password_token  (reset_password_token) UNIQUE
@@ -182,6 +185,12 @@ class User < ApplicationRecord
 
   before_update(if: :will_save_change_to_email?) { self.email_verified_at = nil }
 
+  # Which product someone signed up through (thin.ly or LevelCode Cloud).
+  SIGNUP_PRODUCTS = %w[thinly levelcode].freeze
+  validates :signup_product, inclusion: { in: SIGNUP_PRODUCTS }
+
+  def levelcode_signup? = signup_product == "levelcode"
+
   GOOGLE_PROVIDER = "google_oauth2".freeze
   # Bump this when the Terms of Service / Privacy Policy / User Policy change.
   # Stored on the user record so we have an audit trail of which version each
@@ -190,10 +199,10 @@ class User < ApplicationRecord
 
   # Find or create a user from a verified Google ID token payload.
   # Auto-links by email only when Google asserts the email is verified.
-  # `onboarding:` and `handle:` (the @name they claimed) only shape a NEW
-  # account ("fan" when they signed up from a creator's page); an existing
-  # account keeps what it is, page address included.
-  def self.from_google(payload, terms_accepted: nil, onboarding: nil, handle: nil)
+  # `onboarding:`, `handle:` (the @name they claimed) and `product:` only shape
+  # a NEW account ("fan" when they signed up from a creator's page, "levelcode"
+  # when through LevelCode); an existing account keeps what it is.
+  def self.from_google(payload, terms_accepted: nil, onboarding: nil, handle: nil, product: "thinly")
     return nil unless payload && payload["email_verified"]
 
     uid = payload["sub"].to_s
@@ -211,6 +220,7 @@ class User < ApplicationRecord
         password: Devise.friendly_token[0, 20],
         terms_accepted: ActiveModel::Type::Boolean.new.cast(terms_accepted) || false,
         onboarding: onboarding.to_s == "fan" ? "fan" : "creator",
+        signup_product: product,
         signup_name: payload["name"].to_s.squish.first(60).presence,
         signup_handle: handle
       )
@@ -226,7 +236,7 @@ class User < ApplicationRecord
     return self unless fan?
 
     # Kept even if the rest fails: a retry reuses the same customer.
-    update_column(:stripe_id, Stripe::Customer.create(email: email).id) if stripe_id.blank?
+    update_columns(new_stripe_customer_columns(Stripe::Customer.create(email: email).id)) if stripe_id.blank?
     transaction do
       self.onboarding = "creator"
       save!
@@ -308,10 +318,19 @@ class User < ApplicationRecord
 
   def create_stripe_customer
     # A fan buys nothing from thin.ly; the customer is made if they become a creator.
-    return if fan? || stripe_id.present?
+    # A LevelCode signup gets LevelCode's own customer at its first checkout
+    # (Levelcode::StripeCustomer), never a thin.ly one.
+    return if fan? || levelcode_signup? || stripe_id.present?
 
-    customer = Stripe::Customer.create(email: email)
-    self.stripe_id = customer.id
+    assign_attributes(new_stripe_customer_columns(Stripe::Customer.create(email: email).id))
+  end
+
+  # A customer made while the products still share one Stripe account lives in
+  # the account LevelCode keeps, so it is LevelCode's customer too.
+  def new_stripe_customer_columns(customer_id)
+    columns = { stripe_id: customer_id }
+    columns[:levelcode_stripe_id] = customer_id if levelcode_stripe_id.blank? && !StripeAccounts.split?
+    columns
   end
 
   # Best-effort Stripe cleanup, run AFTER the database transaction commits.
@@ -331,12 +350,30 @@ class User < ApplicationRecord
   # succeeded. An orphaned Stripe customer is the smaller problem, and the log
   # names the one to clean up.
   def delete_stripe_customer
+    delete_thinly_stripe_customer
+    delete_levelcode_stripe_customer
+  end
+
+  def delete_thinly_stripe_customer
     return if stripe_id.blank?
 
     retrieve_stripe_customer.delete
   rescue Stripe::StripeError => e
     Rails.logger.warn(
       "[user #{id}] Stripe customer #{stripe_id} was not deleted: #{e.class}: #{e.message}"
+    )
+  end
+
+  # LevelCode's customer, in LevelCode's account. Before the split it is usually
+  # the same customer as thin.ly's, already deleted above.
+  def delete_levelcode_stripe_customer
+    return if levelcode_stripe_id.blank?
+    return if levelcode_stripe_id == stripe_id && !StripeAccounts.split?
+
+    Stripe::Customer.retrieve(levelcode_stripe_id, StripeAccounts.levelcode_opts).delete
+  rescue Stripe::StripeError => e
+    Rails.logger.warn(
+      "[user #{id}] LevelCode Stripe customer #{levelcode_stripe_id} was not deleted: #{e.class}: #{e.message}"
     )
   end
 

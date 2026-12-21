@@ -1067,7 +1067,7 @@ RSpec.describe 'Levelcode::Web (SPA backend at /ai/*)', type: :request do
       item = double('item', id: 'si_1',
                             price: double('cur_price', id: price_id, unit_amount: amount, lookup_key: lookup_key),
                             current_period_start: 1.day.ago.to_i, current_period_end: 20.days.from_now.to_i)
-      allow(Stripe::Subscription).to receive(:retrieve).with('sub_x')
+      allow(Stripe::Subscription).to receive(:retrieve).with('sub_x', levelcode_stripe_opts)
                                                        .and_return(double('sub', id: 'sub_x', schedule: nil,
                                                                                  items: double('items', data: [ item ])))
     end
@@ -1086,7 +1086,7 @@ RSpec.describe 'Levelcode::Web (SPA backend at /ai/*)', type: :request do
         stub_price(price_double(id: 'price_pro', amount: 2000))
         expect(Stripe::Subscription).not_to receive(:update)
         expect(Stripe::Checkout::Session).to receive(:create)
-          .with(hash_including(customer: 'cus_test', mode: 'subscription'))
+          .with(hash_including(customer: 'cus_test', mode: 'subscription'), levelcode_stripe_opts)
           .and_return(double('session', url: 'https://checkout.stripe.com/s/1'))
 
         post '/ai/checkout', params: { lookup_key: 'orbits_pro' }
@@ -1106,7 +1106,8 @@ RSpec.describe 'Levelcode::Web (SPA backend at /ai/*)', type: :request do
         expect(Stripe::Subscription).to receive(:update).with(
           'sub_x',
           hash_including(proration_behavior: 'create_prorations',
-                         items: [ hash_including(id: 'si_1', price: 'price_pro_plus') ])
+                         items: [ hash_including(id: 'si_1', price: 'price_pro_plus') ]),
+          levelcode_stripe_opts
         )
 
         post '/ai/checkout', params: { lookup_key: 'orbits_pro_plus' }
@@ -1129,7 +1130,8 @@ RSpec.describe 'Levelcode::Web (SPA backend at /ai/*)', type: :request do
           'sub_sched_1',
           hash_including(end_behavior: 'release',
                          phases: [ hash_including(items: [ { price: 'price_current', quantity: 1 } ]),
-                                   hash_including(items: [ { price: 'price_pro', quantity: 1 } ]) ])
+                                   hash_including(items: [ { price: 'price_pro', quantity: 1 } ]) ]),
+          levelcode_stripe_opts
         ).and_return(double('sched', id: 'sub_sched_1'))
 
         post '/ai/checkout', params: { lookup_key: 'orbits_pro' }

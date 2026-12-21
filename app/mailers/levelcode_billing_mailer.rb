@@ -1,19 +1,9 @@
 # frozen_string_literal: true
 
-# LevelCode Cloud transactional (billing) email. Kept separate from SubscriptionMailer — the link
-# shortener's mailer — so its branding and from-address are LevelCode's, not thin.ly's. Renders
-# WITHOUT the shared thin.ly `mailer` layout (`layout false`); the templates are fully self-contained
-# and inline-styled, so no thin.ly chrome leaks into a LevelCode email. Mirrors LevelcodeAuthMailer.
-class LevelcodeBillingMailer < ApplicationMailer
-  layout false
-
-  # The one Rails host serves the account SPA under /ai (see Levelcode::Hosts).
-  LEVELCODE_SITE = "https://levelcode.ai"
-
-  # LevelCode-branded sender, overriding the thin.ly default. Point LEVELCODE_MAIL_FROM at a verified
-  # levelcode.ai address once the domain is set up (same knob LevelcodeAuthMailer uses).
-  LEVELCODE_FROM = (ENV["LEVELCODE_MAIL_FROM"].presence || "LevelCode <notifications@thin.ly>").freeze
-
+# LevelCode Cloud transactional (billing) email. Kept separate from SubscriptionMailer — thin.ly's —
+# so its branding, sender, reply address and mail login are LevelCode's own (LevelcodeMailer). The
+# templates are fully self-contained and inline-styled, so no thin.ly chrome leaks into them.
+class LevelcodeBillingMailer < LevelcodeMailer
   # Sent ONCE, on a user's first paid LevelCode Cloud purchase — enqueued best-effort from
   # Levelcode::WebhookSync#provision_from_stripe_subscription. Plan-centric (no invoice PDF), so the
   # money-critical webhook path adds no extra Stripe API calls.
@@ -26,16 +16,12 @@ class LevelcodeBillingMailer < ApplicationMailer
     @price       = format_price(@plan[:price_cents])
     @turns       = @plan[:turns]
     @renews_on   = params[:period_end]&.strftime("%B %-d, %Y")
-    @account_url = "#{LEVELCODE_SITE}/ai/account"
-    @pricing_url = "#{LEVELCODE_SITE}/ai/pricing"
-    @download_url = LEVELCODE_SITE
+    @account_url = "#{site}/ai/account"
+    @pricing_url = "#{site}/ai/pricing"
+    @download_url = site
     @provider_setting = "levelcode.ai.providerMode"
 
-    mail(
-      to: @user.email,
-      from: LEVELCODE_FROM,
-      subject: "Welcome to LevelCode Cloud — your #{@plan_name} plan is active"
-    )
+    mail(to: @user.email, subject: "Welcome to LevelCode Cloud — your #{@plan_name} plan is active")
   end
 
   # Sent when an existing subscriber moves between paid plans.
@@ -58,7 +44,7 @@ class LevelcodeBillingMailer < ApplicationMailer
     # when the new rate starts AND when the current (higher) plan's limits stop — the customer keeps the
     # tier they already paid for until then. Upgrades are immediate/prorated, so it's just the renewal date.
     @effective_on = params[:period_end]&.strftime("%B %-d, %Y")
-    @account_url = "#{LEVELCODE_SITE}/ai/account"
+    @account_url = "#{site}/ai/account"
 
     subject =
       if @downgrade
@@ -67,7 +53,7 @@ class LevelcodeBillingMailer < ApplicationMailer
         "You're now on LevelCode Cloud #{@plan_name}"
       end
 
-    mail(to: @user.email, from: LEVELCODE_FROM, subject: subject)
+    mail(to: @user.email, subject: subject)
   end
 
   # Sent when a paid subscription is canceled / reverts to the free tier — enqueued best-effort
@@ -78,17 +64,18 @@ class LevelcodeBillingMailer < ApplicationMailer
     @user        = params[:user]
     @from_name   = plan_name(params[:plan])
     @ends_on     = params[:ends_on]&.strftime("%B %-d, %Y")
-    @account_url = "#{LEVELCODE_SITE}/ai/account"
-    @pricing_url = "#{LEVELCODE_SITE}/ai/pricing"
+    @account_url = "#{site}/ai/account"
+    @pricing_url = "#{site}/ai/pricing"
 
-    mail(
-      to: @user.email,
-      from: LEVELCODE_FROM,
-      subject: "Your LevelCode Cloud #{@from_name} plan has been canceled"
-    )
+    mail(to: @user.email, subject: "Your LevelCode Cloud #{@from_name} plan has been canceled")
   end
 
   private
+
+  # LevelCode's own site: levelcode.ai in production, its tunnel in development.
+  def site
+    Levelcode::MailSender.origin
+  end
 
   def plan_name(plan)
     (plan && plan[:name]).presence || "Cloud"

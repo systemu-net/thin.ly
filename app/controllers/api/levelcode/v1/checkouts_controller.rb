@@ -11,9 +11,14 @@ module Api
         # POST /api/levelcode/v1/checkouts
         def create
           lookup_key = params["lookup_key"]
+          # Only LevelCode's own plans: a thin.ly price bought here would belong to no one.
+          unless ::Levelcode.plan(lookup_key.to_s)
+            return render json: { error: { code: "plan_not_found", message: "Plan not found for lookup key: #{lookup_key}" } }, status: :not_found
+          end
+
           prices = Stripe::Price.list(
-            lookup_keys: [ lookup_key ],
-            expand: [ "data.product" ]
+            { lookup_keys: [ lookup_key ], expand: [ "data.product" ] },
+            StripeAccounts.levelcode_opts
           )
 
           new_price = prices.data[0]
@@ -53,15 +58,18 @@ module Api
 
         def create_checkout_session(price)
           session = Stripe::Checkout::Session.create(
-            customer: current_user.stripe_id,
-            mode: "subscription",
-            client_reference_id: current_user.id,
-            line_items: [ {
-              quantity: 1,
-              price: price.id
-            } ],
-            success_url: "#{site_origin}/account?checkout=success",
-            cancel_url: "#{site_origin}/account?checkout=cancel"
+            {
+              customer: ::Levelcode::StripeCustomer.ensure!(current_user),
+              mode: "subscription",
+              client_reference_id: current_user.id,
+              line_items: [ {
+                quantity: 1,
+                price: price.id
+              } ],
+              success_url: "#{site_origin}/account?checkout=success",
+              cancel_url: "#{site_origin}/account?checkout=cancel"
+            },
+            StripeAccounts.levelcode_opts
           )
 
           render json: { url: session.url }, status: :ok

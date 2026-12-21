@@ -68,6 +68,37 @@ RSpec.describe Referrals do
     expect(Stripe::Customer).to have_received(:create_balance_transaction).with(friend.stripe_id, anything)
   end
 
+  it "credits a referrer who signed up through LevelCode, giving them a thin.ly customer for it" do
+    ada = create(:user, signup_product: "levelcode").tap do |user|
+      user.update_columns(stripe_id: nil)
+      user.profile.update!(handle: "ada", display_name: "Ada")
+    end
+    allow(Stripe::Customer).to receive(:create).and_return(Stripe::Customer.construct_from(id: "cus_ada"))
+    friend = referred_customer(ref: "ada")
+    ActionMailer::Base.deliveries.clear
+
+    described_class.on_first_payment!(first_payment(friend))
+
+    expect(ada.reload.stripe_id).to eq("cus_ada")
+    expect(Stripe::Customer).to have_received(:create_balance_transaction).with("cus_ada", hash_including(amount: -1_000))
+    expect(described_class.summary(ada)).to include(earned_cents: 1_000)
+  end
+
+  it "doesn't tell a referrer they earned a credit it couldn't put on a bill" do
+    fan = create(:user, onboarding: "fan").tap do |user|
+      user.update_columns(stripe_id: nil)
+      user.profile.update!(handle: "bo", display_name: "Bo")
+    end
+    friend = referred_customer(ref: "bo")
+    ActionMailer::Base.deliveries.clear
+
+    described_class.on_first_payment!(first_payment(friend))
+
+    expect(Stripe::Customer).to have_received(:create_balance_transaction).once.with(friend.stripe_id, anything)
+    expect(described_class.summary(fan)).to include(earned_cents: 0)
+    expect(ActionMailer::Base.deliveries.map(&:subject)).to contain_exactly("$10 off your next thin.ly bill, thanks to Bo")
+  end
+
   it "runs from the Stripe webhook on a first payment" do
     friend = referred_customer(stripe_id: "cus_kai")
     lena

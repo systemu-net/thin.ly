@@ -3,7 +3,7 @@
 <p>Hi <%= @name %>,</p>
 
 <p>
-  <% if @title %>“<strong><%= @title %></strong>”<% else %>Your link<% end %> just got its first click from a real person<%= " in #{@where}" if @where %><%= " on #{@device == "mobile" ? "a phone" : "a #{@device}"}" if @device %>.
+  <% if @title %>“<strong><%= @title %></strong>”<% else %>Your link<% end %> just got its first click from a real person<%= " in #{@where}" if @where %><%= " on #{@device}" if @device %>.
   That's your first click on thin.ly.
 </p>
 

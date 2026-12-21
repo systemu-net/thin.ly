@@ -16,13 +16,14 @@ RSpec.describe UserMailer, type: :mailer do
       { "source" => source, "params" => { source => handle }, "landing" => "/ai" }
     end
 
-    context "an organic signup" do
-      let(:user) { create(:user) }
+    context "an organic LevelCode signup" do
+      let(:user) { create(:user, signup_product: "levelcode") }
       let(:mail) { UserMailer.created(user) }
 
-      it "renders LevelCode-branded headers" do
+      it "renders LevelCode-branded headers from LevelCode's sender" do
         expect(mail.subject).to eq("New LevelCode signup: #{user.email}")
         expect(mail.to).to eq([ "test@example.com" ])
+        expect(mail[:from].to_s).to eq(Levelcode::MailSender.from)
       end
 
       it "says the signup was organic and carries no thin.ly branding" do
@@ -30,12 +31,24 @@ RSpec.describe UserMailer, type: :mailer do
         expect(body).to match(user.email)
         expect(body).to match(/Organic/)
         expect(body).to match("levelcode.ai")
-        expect(body).not_to match(/Smart URL Shortener/)
+        expect(body).not_to match(/thin\.ly/)
+      end
+    end
+
+    context "a thin.ly signup" do
+      let(:user) { create(:user) }
+      let(:mail) { UserMailer.created(user) }
+
+      it "is branded thin.ly and comes from thin.ly's sender" do
+        expect(mail.subject).to eq("New thin.ly signup: #{user.email}")
+        expect(mail[:from].display_names).to eq([ "thin.ly" ])
+        expect(mail.from).to eq([ "notifications@thin.ly" ])
+        expect(mail.body.encoded).not_to match(/LevelCode/)
       end
     end
 
     context "a referred signup" do
-      let(:user) { create(:user, signup_attribution: attribution("linkedin", "anastasia")) }
+      let(:user) { create(:user, signup_product: "levelcode", signup_attribution: attribution("linkedin", "anastasia")) }
       let(:mail) { UserMailer.created(user) }
 
       it "names the channel and handle in the subject" do
@@ -109,7 +122,7 @@ RSpec.describe UserMailer, type: :mailer do
       let(:user) { create(:user, signup_attribution: { "source" => "linkedin", "params" => {} }) }
 
       it "falls back to the channel alone" do
-        expect(UserMailer.created(user).subject).to eq("New LevelCode signup via linkedin: #{user.email}")
+        expect(UserMailer.created(user).subject).to eq("New thin.ly signup via linkedin: #{user.email}")
       end
     end
 

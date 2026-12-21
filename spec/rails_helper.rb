@@ -22,6 +22,8 @@ require 'support/revenue_helpers'
 require 'support/photo_fixtures'
 require 'support/post_helpers'
 require 'support/membership_helpers'
+require 'support/stripe_accounts'
+require 'support/levelcode_hosts'
 require 'sidekiq/testing'
 # Add additional requires below this line. Rails is not loaded until this point!
 
