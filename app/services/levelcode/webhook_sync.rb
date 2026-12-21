@@ -39,6 +39,9 @@ module Levelcode
       @object = event.data.object
     end
 
+    # Returns true when this call wrote a wallet (provisioned, reset or torn down), otherwise nil/false.
+    # The webhook controller reads that to decide whether replaying the event is safe: running the sync
+    # a second time would, for an invoice.paid, zero the wallet's metered usage again.
     def call
       case @event.type
       when "checkout.session.completed"
@@ -55,6 +58,7 @@ module Levelcode
         # same filter the provision_* paths already apply via levelcode_plan?.
         teardown(@object.customer) if levelcode_plan?(lookup_key_for(@object))
       end
+      @wrote == true
     rescue Stripe::StripeError => e
       Rails.logger.error("[Levelcode::WebhookSync] Stripe error on #{@event.type}: #{e.class}: #{e.message}")
       # Transient (network / rate-limit / Stripe 5xx) → re-raise so the controller releases idempotency
@@ -146,6 +150,7 @@ module Levelcode
       end
 
       wallet.update!(attrs)
+      @wrote = true
       # Wipe the hot counters on a reset too — a reset that reuses the same period_end epoch would
       # otherwise resurrect the pre-reset spend via max(Redis, durable).
       Levelcode::Metering.clear!(wallet) if did_reset
@@ -236,6 +241,7 @@ module Levelcode
         input_used: 0,
         output_used: 0
       )
+      @wrote = true
       Levelcode::Metering.clear!(wallet) # drop stale hot counters so they can't resurrect spend
       Rails.logger.info("[Levelcode::WebhookSync] Wallet reset to free for #{user.email}")
 

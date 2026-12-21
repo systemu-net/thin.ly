@@ -1,9 +1,13 @@
 require "rails_helper"
 
 RSpec.describe SaveOffers do
+  # A period that has not ended yet is what makes `ends_on` appear. Relative to now, so the examples do not
+  # depend on the calendar (a fixed date here started failing the day it passed).
+  let(:period_end) { 10.days.from_now.change(hour: 12) }
+
   def customer(plan:, interval: "month")
     paying_customer(plan: plan, interval: interval).tap do |user|
-      user.thinly_subscription.update_columns(current_period_end: Time.zone.parse("2026-12-20 12:00"))
+      user.thinly_subscription.update_columns(current_period_end: period_end)
     end
   end
 
@@ -18,7 +22,7 @@ RSpec.describe SaveOffers do
       clicks_for(user, count: 9, days: 3, bot: true)
 
       options = described_class.options(user)
-      expect(options).to include(plan: "business", interval: "month", price_cents: 9_900, ends_on: "2026-12-20")
+      expect(options).to include(plan: "business", interval: "month", price_cents: 9_900, ends_on: period_end.to_date.iso8601)
       expect(options[:loss]).to include(links: 2, clicks_last_30_days: 42) # bot clicks left out
       expect(options[:offers].keys).to contain_exactly(:pause, :discount, :downgrade)
       expect(options[:offers][:downgrade]).to include(plan: "influencer", price_cents: 2_900, saves_cents: 7_000)
@@ -109,7 +113,7 @@ RSpec.describe SaveOffers do
       subscription_id = user.thinly_subscription.subscription_id
 
       message = described_class.schedule_cancel!(user, reason: "switching", comment: "Trying another tool")
-      expect(message).to eq("Your plan ends on December 20. Your links, QR codes and page keep working on Free.")
+      expect(message).to eq("Your plan ends on #{period_end.strftime("%B %-d")}. Your links, QR codes and page keep working on Free.")
       expect(Stripe::Subscription).to have_received(:update).with(
         subscription_id, cancel_at_period_end: true,
                          cancellation_details: { feedback: "switched_service", comment: "Trying another tool" }

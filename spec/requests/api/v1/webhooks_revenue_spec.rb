@@ -33,6 +33,8 @@ RSpec.describe "Stripe webhooks feed the revenue ledger", type: :request do
   def deliver(type, object)
     event = Stripe::Event.construct_from(id: "evt_#{SecureRandom.hex(8)}", object: "event", type: type, data: { object: object })
     allow(Stripe::Webhook).to receive(:construct_event).and_return(event)
+    # customer.subscription.updated is synced from Stripe's current state; here that is what was delivered.
+    allow(Stripe::Subscription).to receive(:retrieve).and_return(event.data.object)
     post "/api/v1/webhooks", params: "{}",
                              headers: { "Content-Type" => "application/json", "Stripe-Signature" => "t=1,v1=sig" }
     expect(response).to have_http_status(:ok)
