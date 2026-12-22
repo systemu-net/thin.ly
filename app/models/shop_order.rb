@@ -1,3 +1,52 @@
+# == Schema Information
+#
+# Table name: shop_orders
+#
+#  id                         :bigint           not null, primary key
+#  amount_cents               :integer          not null
+#  brief                      :text
+#  click_uid                  :string
+#  currency                   :string           not null
+#  delivered_at               :datetime
+#  delivery_days              :integer
+#  description                :text             not null
+#  file_key                   :string
+#  filename                   :string
+#  guest_email                :string
+#  guest_key                  :uuid
+#  kind                       :string           not null
+#  paid_at                    :datetime
+#  platform_fee_cents         :integer          not null
+#  refunded_cents             :integer          default(0), not null
+#  source_label               :string
+#  source_qr                  :boolean          default(FALSE), not null
+#  status                     :string           default("pending"), not null
+#  title                      :string           not null
+#  created_at                 :datetime         not null
+#  updated_at                 :datetime         not null
+#  buyer_id                   :bigint
+#  click_id                   :bigint
+#  shop_listing_id            :bigint           not null
+#  source_link_id             :bigint
+#  stripe_account_id          :string           not null
+#  stripe_checkout_session_id :string
+#  stripe_payment_intent_id   :string
+#
+# Indexes
+#
+#  index_shop_orders_on_buyer_id                    (buyer_id)
+#  index_shop_orders_on_file_key                    (file_key) WHERE (file_key IS NOT NULL)
+#  index_shop_orders_on_shop_listing_id             (shop_listing_id)
+#  index_shop_orders_on_stripe_checkout_session_id  (stripe_checkout_session_id) UNIQUE
+#  index_shop_orders_on_stripe_payment_intent_id    (stripe_payment_intent_id) UNIQUE
+#  one_active_download_per_buyer                    (buyer_id,shop_listing_id) UNIQUE WHERE (((kind)::text = 'download'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'delivered'::character varying])::text[])))
+#  one_active_guest_checkout                        (shop_listing_id,guest_key) UNIQUE WHERE ((guest_key IS NOT NULL) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'delivered'::character varying])::text[])))
+#
+# Foreign Keys
+#
+#  fk_rails_...  (buyer_id => users.id) ON DELETE => nullify
+#  fk_rails_...  (shop_listing_id => shop_listings.id)
+#
 class ShopOrder < ApplicationRecord
   GUEST_LINK_LIFETIME = 48.hours
   GUEST_LINK_PURPOSE = :shop_guest_download

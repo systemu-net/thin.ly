@@ -1,5 +1,20 @@
 # Created in the asset's deletion transaction. Busy locks, worker crashes and
 # storage failures leave a durable record for MediaSafetyRecoveryJob.
+# == Schema Information
+#
+# Table name: media_file_cleanups
+#
+#  id             :bigint           not null, primary key
+#  upload_key     :string           not null
+#  variant_keys   :string           default([]), not null, is an Array
+#  created_at     :datetime         not null
+#  updated_at     :datetime         not null
+#  media_asset_id :bigint           not null
+#
+# Indexes
+#
+#  index_media_file_cleanups_on_media_asset_id  (media_asset_id) UNIQUE
+#
 class MediaFileCleanup < ApplicationRecord
   after_create_commit :attempt
 

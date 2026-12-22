@@ -18,6 +18,7 @@
 #  password_protected   :boolean          default(FALSE), not null
 #  paused_redirect_url  :string
 #  scan_failures        :integer          default(0)
+#  shop_channel         :string
 #  state                :string           default("active"), not null
 #  title                :string
 #  variant              :string
@@ -26,6 +27,7 @@
 #  campaign_channel_id  :bigint
 #  custom_domain_id     :bigint
 #  link_campaign_id     :bigint
+#  shop_listing_id      :bigint
 #  user_id              :bigint           not null
 #
 # Indexes
@@ -42,12 +44,14 @@
 #  index_links_on_user_and_clicks_count        (user_id,clicks_count)
 #  index_links_on_user_and_created             (user_id,created_at)
 #  index_links_on_user_id                      (user_id)
+#  unique_shop_channel                         (shop_listing_id, lower((shop_channel)::text)) UNIQUE WHERE (shop_listing_id IS NOT NULL)
 #
 # Foreign Keys
 #
 #  fk_rails_...  (campaign_channel_id => campaign_channels.id) ON DELETE => nullify
 #  fk_rails_...  (custom_domain_id => custom_domains.id) ON DELETE => nullify
 #  fk_rails_...  (link_campaign_id => link_campaigns.id)
+#  fk_rails_...  (shop_listing_id => shop_listings.id)
 #  fk_rails_...  (user_id => users.id)
 #
 class Link < ApplicationRecord

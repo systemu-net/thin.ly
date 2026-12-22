@@ -1,3 +1,31 @@
+# == Schema Information
+#
+# Table name: shop_listings
+#
+#  id            :bigint           not null, primary key
+#  amount_cents  :integer          not null
+#  cover_key     :string
+#  currency      :string           not null
+#  delivery_days :integer
+#  description   :text             not null
+#  file_key      :string
+#  filename      :string
+#  kind          :string           not null
+#  lock_version  :integer          default(0), not null
+#  published     :boolean          default(FALSE), not null
+#  title         :string           not null
+#  created_at    :datetime         not null
+#  updated_at    :datetime         not null
+#  profile_id    :bigint           not null
+#
+# Indexes
+#
+#  index_shop_listings_on_profile_id  (profile_id)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (profile_id => profiles.id)
+#
 class ShopListing < ApplicationRecord
   LIMIT = 40
   PRODUCT_CHANNEL = "Product link".freeze
