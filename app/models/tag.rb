@@ -10,7 +10,7 @@
 # Indexes
 #
 #  index_tags_on_name       (name) UNIQUE
-#  index_tags_on_name_trgm  (name) USING gin
+#  index_tags_on_name_trgm  (name gin_trgm_ops) USING gin
 #
 
 # A #tag taken from captions (Post#extracted_tags): lowercase and unique. Its

@@ -6,6 +6,29 @@
 # Keys belong to the person who sent them, per endpoint (`scope`), and last a
 # day. A request that fails keeps nothing, so it can be retried with the same
 # key.
+# == Schema Information
+#
+# Table name: idempotency_keys
+#
+#  id              :bigint           not null, primary key
+#  fingerprint     :string           not null
+#  key             :string           not null
+#  response_body   :text
+#  response_status :integer
+#  scope           :string           not null
+#  created_at      :datetime         not null
+#  updated_at      :datetime         not null
+#  user_id         :bigint           not null
+#
+# Indexes
+#
+#  index_idempotency_keys_on_user_id_and_created_at     (user_id,created_at)
+#  index_idempotency_keys_on_user_id_and_scope_and_key  (user_id,scope,key) UNIQUE
+#
+# Foreign Keys
+#
+#  fk_rails_...  (user_id => users.id) ON DELETE => cascade
+#
 class IdempotencyKey < ApplicationRecord
   LIFETIME = 24.hours
   # A request still holding its key after this was cut off (a deploy, a
