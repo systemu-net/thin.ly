@@ -69,6 +69,10 @@ module Backend
     # config.time_zone = "Central Time (US & Canada)"
     # config.eager_load_paths << Rails.root.join("extras")
 
+    # Active Storage is loaded but stores nothing here (uploads go through CarrierWave), so it gets
+    # no image processor. Without this, Rails 8.1 looks for ruby-vips at boot and logs a warning.
+    config.active_storage.variant_processor = :disabled
+
     # Don't generate system test files.
     config.generators.system_tests = nil
   end

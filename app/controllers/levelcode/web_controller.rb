@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require "uri"
-require "cgi"
+require "cgi/escape"
 
 module Levelcode
   # Server-side auth/session/billing flows for the LevelCode Cloud account app
