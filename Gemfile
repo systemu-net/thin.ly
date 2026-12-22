@@ -14,7 +14,7 @@ gem "puma", ">= 5.0"
 gem "anthropic", "~> 2.14"
 gem "aws-sdk-s3", "~> 1.246"
 gem "rack-cors", "~> 3.0"
-gem "rails", "~> 7.2.3"
+gem "rails", "~> 8.1.4", ">= 8.1.4.1"
 gem "rest-client", "~> 2.1"
 gem "rqrcode", "~> 3.2"
 gem "ruby-openai", "~> 8.3.0"
@@ -40,7 +40,7 @@ gem "tzinfo-data", platforms: %i[ windows jruby ]
 gem "image_processing", "~> 2.3.0"
 
 group :development, :test do
-  gem "annotate", "~> 3.2"
+  gem "annotaterb", "~> 4.26"
   # Static analysis for security vulnerabilities [https://brakemanscanner.org/]
   gem "brakeman", "~> 8.0", require: false
   gem "byebug", "~> 13.0"

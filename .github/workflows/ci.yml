@@ -73,10 +73,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y imagemagick
 
+      # db:migrate:reset replays every migration from scratch, so a broken migration fails here.
+      # Plain db:migrate would not: since Rails 8.0 it loads db/schema.rb into an empty database
+      # and marks the migrations as run without running them.
       - name: Set up database
-        run: |
-          bin/rails db:create
-          bin/rails db:migrate
+        run: bin/rails db:migrate:reset
         env:
           RAILS_ENV: test
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/test
