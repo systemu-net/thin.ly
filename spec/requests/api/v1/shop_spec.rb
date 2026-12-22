@@ -225,7 +225,9 @@ RSpec.describe "Creator shop", type: :request do
       message = mailbox.reverse.find { |mail| mail.to == [ email ] }
       link = message.text_part.body.decoded[%r{https?://\S+/shop/download#token=\S+}]
       expect(message.html_part.body.decoded).to include(link)
-      CGI.parse(URI.parse(link).fragment).fetch("token").sole
+      name, token = URI.decode_www_form(URI.parse(link).fragment).sole
+      expect(name).to eq("token")
+      token
     end
 
     def redeem(token)
