@@ -90,17 +90,25 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
 
     expect(tools.map { |tool| tool["name"] }).to include("get_calendar", "list_posts", "create_post", "reschedule_post", "unschedule_post")
     create = tools.find { |tool| tool["name"] == "create_post" }
-    expect(create["inputSchema"]["required"]).to eq(%w[photo_urls caption])
-    expect(create["description"]).to include("Posts are photo posts", "there are no text-only posts")
+    expect(create["inputSchema"]["required"]).to eq(%w[caption])
+    expect(create["description"]).to include("text-only post")
     expect(create["annotations"]).to include("readOnlyHint" => false, "openWorldHint" => true)
     expect(tools.find { |tool| tool["name"] == "get_calendar" }["annotations"]).to include("readOnlyHint" => true)
-    expect(rpc("initialize")["result"]["instructions"]).to include("create_post", "no text-only posts")
+    expect(rpc("initialize")["result"]["instructions"]).to include("create_post", "text-only post")
 
     read_key = ApiKey.generate!(user: user, name: "viewer", access: "read")
     names = rpc("tools/list", with: read_key)["result"]["tools"].map { |tool| tool["name"] }
     expect(names).to match_array(McpServer::TOOLS.reject { |tool| tool[:writes] }.map { |tool| tool[:name] })
     expect(names).to include("get_calendar", "list_posts", "get_campaign_report")
     expect(names).not_to include("create_post", "reschedule_post", "unschedule_post", "shorten_url")
+  end
+
+  it "drafts and schedules text without fetching photos" do
+    draft = call_tool("create_post", caption: "Just words")
+    expect(draft["structuredContent"]).to include("status" => "draft", "photos" => [])
+    later = call_tool("create_post", caption: "Later", photo_urls: [], scheduled_at: 1.day.from_now.utc.iso8601)
+    expect(later["structuredContent"]).to include("status" => "scheduled", "photos" => [])
+    expect(fetched_links).to be_empty
   end
 
   it "creates and schedules a post from a photo link with a full key, end to end, and the minute job publishes it" do
@@ -299,7 +307,7 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
       { photo_urls: [ photo_url ], caption: "x" * 2_201 } => "A caption can be up to 2,200 characters.",
       { photo_urls: [ photo_url ], scheduled_at: "2026-12-03T09:00" } =>
         "Give scheduled_at as ISO 8601 with its time zone, e.g. 2026-12-03T09:00:00-05:00 or 2026-12-03T14:00:00Z.",
-      { photo_urls: [] } => "Missing required argument: photo_urls" }.each do |arguments, reason|
+      { caption: "  " } => "Missing required argument: caption" }.each do |arguments, reason|
       result = call_tool("create_post", { caption: "Coffee" }.merge(arguments))
       expect(result).to include("isError" => true)
       expect(text(result)).to eq(reason)
@@ -334,7 +342,7 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
   it "reschedules and unschedules posts that haven't gone out, and leaves the rest alone" do
     scheduled = scheduled_post(at: 1.day.from_now)
     draft = draft_post
-    empty = draft_post(photo: false)
+    empty = profile.posts.create!(user: user)
     published = publish_post(profile)
     later = 4.days.from_now.change(sec: 0)
 
@@ -345,7 +353,7 @@ RSpec.describe "MCP: posts on the creator's page", type: :request do
     expect(text(call_tool("reschedule_post", post_id: draft.id, scheduled_at: later.utc.iso8601))).to start_with("Scheduled for")
     expect(draft.reload).to be_scheduled
 
-    { published.id => "This post is already out, so it can't be moved.", empty.id => "Add at least one photo." }.each do |id, reason|
+    { published.id => "This post is already out, so it can't be moved.", empty.id => "Write a post or add a photo." }.each do |id, reason|
       result = call_tool("reschedule_post", post_id: id, scheduled_at: later.utc.iso8601)
       expect(result).to include("isError" => true)
       expect(text(result)).to eq(reason)

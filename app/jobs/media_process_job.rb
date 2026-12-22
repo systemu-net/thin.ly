@@ -16,10 +16,16 @@ class MediaProcessJob < ApplicationJob
   self.queue_adapter = :async if Rails.env.development?
 
   def perform(asset_id)
-    asset = MediaAsset.find_by(id: asset_id)
-    return unless asset
-
-    MediaPipeline.new(asset).call if %w[uploaded processing].include?(asset.status)
-    PendingSchedule.photo_settled(asset)
+    MediaAsset.with_processing_lock(asset_id) do
+      # Preservation must finish even after a rollback or account deletion.
+      incident = MediaSafetyCase.find_by(media_asset_id: asset_id)
+      asset = MediaAsset.find_by(id: asset_id)
+      if incident
+        incident.respond!
+      elsif asset && %w[uploaded processing].include?(asset.status)
+        MediaPipeline.new(asset).call
+      end
+      PendingSchedule.photo_settled(asset) if asset
+    end
   end
 end

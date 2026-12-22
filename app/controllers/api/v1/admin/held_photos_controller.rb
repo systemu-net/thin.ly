@@ -24,10 +24,14 @@ module Api
           review = { "reviewed_by" => current_user.id, "reviewed_at" => Time.current.iso8601 }
           case params[:decision].to_s
           when "allow"
-            photo.update!(status: "ready", moderation: photo.moderation.merge(review, "decision" => "allowed"))
+            return head :conflict unless photo.approve_held!(review)
           when "remove"
-            photo.update!(status: "failed", error: "This photo can't be posted on thin.ly.",
-                          moderation: photo.moderation.merge(review, "decision" => "removed"))
+            photo.with_lock do
+              return head :conflict unless photo.held?
+
+              photo.update!(status: "failed", error: "This photo can't be posted on thin.ly.",
+                            moderation: photo.moderation.merge(review, "decision" => "removed"))
+            end
             MediaStorage.backend.delete(*photo.variants.values.filter_map { |variant| variant["key"] })
             photo.update!(variants: {})
           else
@@ -53,10 +57,11 @@ module Api
 
         def present(photo)
           profile = photo.user.profile
+          preview = photo.variants.dig("w640", "key") || photo.variants.dig("w320", "key")
           {
             id: photo.id,
             status: photo.status,
-            preview: photo.url("w640") || photo.url("w320"),
+            preview: photo.held? && preview ? MediaStorage.backend.private_url(preview, expires_in: 5.minutes) : nil,
             labels: Array(photo.moderation["labels"]),
             creator: profile && { handle: profile.handle, href: "/@#{profile.handle}" },
             in_post: photo.post_id.present?,

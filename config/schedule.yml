@@ -23,6 +23,11 @@ media_cleanup:
   class: "MediaCleanupJob"
   queue: default
 
+media_safety_recovery:
+  cron: "*/2 * * * *"
+  class: "MediaSafetyRecoveryJob"
+  queue: default
+
 publish_due_posts:
   cron: "* * * * *" # Every minute: scheduled creator-page posts whose time has come
   class: "PublishDuePostsJob"

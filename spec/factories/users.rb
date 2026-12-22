@@ -9,6 +9,7 @@
 #  avatar_uploaded_at        :datetime
 #  email                     :string           default(""), not null
 #  email_preferences         :jsonb            not null
+#  email_verified_at         :datetime
 #  encrypted_password        :string           default(""), not null
 #  first_click_at            :datetime
 #  getting_started_hidden_at :datetime

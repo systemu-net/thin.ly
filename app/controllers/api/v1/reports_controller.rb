@@ -5,6 +5,7 @@ module Api
     # harmful shouldn't have to make an account to say so.
     #
     #   POST /api/v1/reports { handle, reason, details? }
+    #   POST /api/v1/reports { handle, post_code, reason, details? }
     #   POST /api/v1/reports { comment_id, reason, details? }
     class ReportsController < ApplicationController
       skip_before_action :verify_authenticity_token
@@ -14,7 +15,11 @@ module Api
           return render json: { error: "That's a lot of reports from here. Try again later." }, status: :too_many_requests
         end
 
-        subject, problem, status = params[:comment_id].present? ? find_comment : find_page
+        subject, problem, status =
+          if params.key?(:comment_id) then find_comment
+          elsif params.key?(:post_code) then find_post
+          else find_page
+          end
         return render json: { error: problem }, status: status if problem
 
         report = Report.new(
@@ -30,6 +35,15 @@ module Api
       end
 
       private
+
+      def find_post
+        page = Profile.find_by_handle(params[:handle])
+        post = PublicPosts.find(page, params[:post_code]) if PublicPosts.visible_to?(page, current_user)
+        return [ nil, "Post not found.", :not_found ] unless post && PostAccess.new(page, current_user).can_see?(post)
+        return [ nil, "That's your own post.", :unprocessable_content ] if post.user_id == current_user&.id
+
+        [ post, nil, nil ]
+      end
 
       # => [ subject, problem, status ]
       def find_page
