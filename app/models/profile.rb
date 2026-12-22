@@ -93,6 +93,9 @@ class Profile < ApplicationRecord
   has_many :links, through: :profile_links
   # thin.ly Support: what this profile offers supporters, if anything.
   has_one :support_page, dependent: :destroy
+  has_many :shop_listings, dependent: :destroy
+  has_many :shop_orders, through: :shop_listings
+  after_update :refresh_shop_destinations, if: :saved_change_to_handle?
   # The wide photo across the top of the page, with the profile photo on it.
   # One of the creator's own photos that isn't in a post (ProfilesController#update_cover).
   belongs_to :cover_media_asset, class_name: "MediaAsset", optional: true
@@ -245,6 +248,12 @@ class Profile < ApplicationRecord
   end
 
   private
+
+  def refresh_shop_destinations
+    shop_listings.each do |item|
+      item.channel_links.update_all(original_url: item.product_url, updated_at: Time.current)
+    end
+  end
 
   def normalize_handle
     self.handle = handle.to_s.strip.downcase.delete_prefix("@").presence

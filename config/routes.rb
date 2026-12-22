@@ -146,6 +146,17 @@ Rails.application.routes.draw do
       get   "support/supporters",      to: "creator_support#supporters"
       patch "support/supporters/:id",  to: "creator_support#update_supporter"
 
+      resources :shop_listings, only: %i[index create update] do
+        post :checkout, on: :member, controller: "shop_orders"
+        get :report, on: :collection, controller: "shop_channels"
+        post "channels", to: "shop_channels#create"
+        get "channels/:code/qr", to: "shop_channels#qr"
+      end
+      resources :shop_orders, only: %i[index update] do
+        get :confirm, on: :collection
+        get :download, on: :member
+      end
+
       # Public, by-handle profile (no auth; privacy-enforced). Handles may
       # contain dots, so the greedy constraint keeps "sergii.demianchuk" intact.
       get "profiles/:handle/qr", to: "public_profiles#qr", constraints: { handle: /[a-z0-9_.\-]+/i }
@@ -387,6 +398,10 @@ Rails.application.routes.draw do
   # Model Context Protocol endpoint (Streamable HTTP, stateless). Lets AI agents
   # create links, plan and launch campaigns and read results with an API key.
   match "/mcp", to: "mcp#handle", via: %i[get post delete]
+
+  get  "/shop/download", to: "guest_downloads#show"
+  post "/shop/download", to: "guest_downloads#create"
+  post "/shop/download/resend", to: "guest_downloads#resend"
 
   # The unsubscribe link in the weekly results email (works without signing in).
   get  "/email/unsubscribe/:token", to: "email_unsubscribes#show", as: :email_unsubscribe, constraints: { token: %r{[^/]+} }

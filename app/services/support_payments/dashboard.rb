@@ -125,6 +125,7 @@ module SupportPayments
         suggested_quantities: @page.suggested_quantities,
         allow_custom_amount: @page.allow_custom_amount,
         headline: @page.headline,
+        support_message: @page.support_message,
         thank_you_message: @page.thank_you_message,
         goal_title: @page.goal_title,
         goal_amount_cents: @page.goal_amount_cents,

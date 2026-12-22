@@ -54,6 +54,7 @@ class Link < ApplicationRecord
   include LinkGovernance
 
   belongs_to :user
+  belongs_to :shop_listing, optional: true, inverse_of: :channel_links
   has_many :qr_codes, -> { order(created_at: :desc) }, dependent: :destroy
   has_many :clicks, dependent: :destroy
   has_many :api_requests, as: :logable, dependent: :destroy
@@ -100,6 +101,8 @@ class Link < ApplicationRecord
   # assign_default_campaign); this is what refuses a move.
   validate :campaign_belongs_to_owner, if: :will_save_change_to_link_campaign_id?
   validate :domain_belongs_to_owner, if: :will_save_change_to_custom_domain_id?
+  validates :shop_channel, presence: true, length: { maximum: 48 }, uniqueness: { scope: :shop_listing_id, case_sensitive: false }, if: :shop_listing_id?
+  validate :fixed_product_destination, if: :shop_listing_id?
 
   after_create :update_lookup_code
   before_validation :assign_default_campaign, on: :create
@@ -117,7 +120,15 @@ class Link < ApplicationRecord
   end
 
   # thin.ly's address for this link — it always works, whatever the domain.
-  def thinly_url = "#{ENV['DEV_HOST']}/#{lookup_code}"
+  def thinly_url = "#{(ENV['DEV_HOST'].presence || 'https://thin.ly').chomp('/')}/#{lookup_code}"
+
+  def shop_live?
+    active? && !expired_or_over_cap? && is_safe != false && (!activates_at || activates_at <= Time.current)
+  end
+
+  def shop_details
+    { code: lookup_code, name: shop_channel, short_url: thinly_url, active: shop_live? }
+  end
 
   # Host of the destination URL, e.g. "youtube.com" — shown under link rows on
   # the public profile. nil for malformed URLs.
@@ -145,11 +156,14 @@ class Link < ApplicationRecord
 
   # Should a click on this link be given a click id for conversion tracking?
   #
-  # Two cases. A link in a guided campaign follows that campaign's switch. And
+  # Shop channels track their product. Other links in a guided campaign follow
+  # that campaign's switch. And
   # any link that points at a thin.ly @handle page gets one while Support is on,
   # so the money a supporter pays there can be credited to the link they came
   # through — a plain short link in a bio included.
   def tracks_conversions?
+    return SupportPayments.enabled? if shop_listing_id?
+
     if link_campaign_id.present? && (campaign = link_campaign)&.guided?
       return campaign.track_conversions?
     end
@@ -178,6 +192,14 @@ class Link < ApplicationRecord
   }
 
   private
+
+  def fixed_product_destination
+    if new_record?
+      errors.add(:shop_listing, "must belong to the link owner") unless shop_listing&.profile&.user_id == user_id
+    elsif will_save_change_to_original_url? || will_save_change_to_shop_channel? || will_save_change_to_user_id?
+      errors.add(:base, "Shop links stay attached to their product and channel.")
+    end
+  end
 
   def original_url_format
     uri = URI.parse(original_url)

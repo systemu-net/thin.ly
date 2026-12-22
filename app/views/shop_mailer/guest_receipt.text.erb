@@ -1,0 +1,12 @@
+Your download is ready
+
+Order #<%= @order.id %> from @<%= @order.profile.handle %>
+<%= @order.title %> (<%= @amount %> <%= @order.currency %>)
+
+Download your file:
+<%= @url %>
+
+This private link works for 48 hours. Anyone with it can download your file, so please keep it private.
+
+Need a fresh link? Use your order number and checkout email:
+<%= @recovery_url %>

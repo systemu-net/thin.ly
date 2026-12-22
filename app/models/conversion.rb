@@ -41,7 +41,7 @@ class Conversion < ApplicationRecord
   # `support` is written only by Support#mark_paid! — a paid creator support
   # credited to the click that brought the supporter. `membership` is written
   # only by Membership#recount! — a paying member, credited the same way.
-  SOURCES = %w[pixel api mcp support membership].freeze
+  SOURCES = %w[pixel api mcp support membership shop].freeze
   EVENT_FORMAT = /\A[a-z0-9_]{1,40}\z/
   MAX_PER_CLICK = 25
 

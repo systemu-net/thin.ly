@@ -104,6 +104,7 @@ module SupportPayments
         min_amount_cents: Support::MIN_AMOUNT_CENTS,
         max_amount_cents: Support::MAX_AMOUNT_CENTS,
         headline: @page.headline,
+        support_message: @page.support_message,
         goal: goal,
         supporters_count: @supporters_count || @page.supports.paid.count
       }

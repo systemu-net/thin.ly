@@ -118,7 +118,7 @@ class PageSetup
   # page is served from, with or without a query (campaign links add one).
   def page_links
     @page_links ||= if profile
-      user.links.where("links.original_url ILIKE ?", "%/@#{Link.sanitize_sql_like(profile.handle)}%")
+      user.links.where(shop_listing_id: nil).where("links.original_url ILIKE ?", "%/@#{Link.sanitize_sql_like(profile.handle)}%")
           .select(:id, :lookup_code, :original_url, :state).to_a
           .select { |link| page_url?(link.original_url) }
     else

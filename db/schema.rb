@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_11_29_120002) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000004) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -432,6 +432,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120002) do
     t.bigint "campaign_channel_id"
     t.string "variant"
     t.bigint "custom_domain_id"
+    t.bigint "shop_listing_id"
+    t.string "shop_channel"
+    t.index "shop_listing_id, lower((shop_channel)::text)", name: "unique_shop_channel", unique: true, where: "(shop_listing_id IS NOT NULL)"
     t.index ["activates_at"], name: "index_links_on_activates_at"
     t.index ["campaign_channel_id"], name: "index_links_on_campaign_channel_id"
     t.index ["custom_domain_id"], name: "index_links_on_custom_domain_id"
@@ -781,6 +784,63 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120002) do
     t.index ["page_id"], name: "index_resources_on_page_id"
   end
 
+  create_table "shop_listings", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.string "kind", null: false
+    t.string "title", null: false
+    t.text "description", null: false
+    t.string "cover_key"
+    t.integer "amount_cents", null: false
+    t.string "currency", null: false
+    t.integer "delivery_days"
+    t.string "file_key"
+    t.string "filename"
+    t.boolean "published", default: false, null: false
+    t.integer "lock_version", default: 0, null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["profile_id"], name: "index_shop_listings_on_profile_id"
+  end
+
+  create_table "shop_orders", force: :cascade do |t|
+    t.bigint "shop_listing_id", null: false
+    t.bigint "buyer_id"
+    t.string "kind", null: false
+    t.string "title", null: false
+    t.text "description", null: false
+    t.integer "amount_cents", null: false
+    t.string "currency", null: false
+    t.integer "platform_fee_cents", null: false
+    t.integer "refunded_cents", default: 0, null: false
+    t.integer "delivery_days"
+    t.string "file_key"
+    t.string "filename"
+    t.text "brief"
+    t.string "status", default: "pending", null: false
+    t.datetime "paid_at"
+    t.datetime "delivered_at"
+    t.string "stripe_account_id", null: false
+    t.string "stripe_checkout_session_id"
+    t.string "stripe_payment_intent_id"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "click_id"
+    t.string "click_uid"
+    t.bigint "source_link_id"
+    t.string "source_label"
+    t.boolean "source_qr", default: false, null: false
+    t.uuid "guest_key"
+    t.string "guest_email"
+    t.index ["buyer_id", "shop_listing_id"], name: "one_active_download_per_buyer", unique: true, where: "(((kind)::text = 'download'::text) AND ((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('delivered'::character varying)::text])))"
+    t.index ["buyer_id"], name: "index_shop_orders_on_buyer_id"
+    t.index ["file_key"], name: "index_shop_orders_on_file_key", where: "(file_key IS NOT NULL)"
+    t.index ["shop_listing_id", "guest_key"], name: "one_active_guest_checkout", unique: true, where: "((guest_key IS NOT NULL) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'delivered'::character varying])::text[])))"
+    t.index ["shop_listing_id"], name: "index_shop_orders_on_shop_listing_id"
+    t.index ["stripe_checkout_session_id"], name: "index_shop_orders_on_stripe_checkout_session_id", unique: true
+    t.index ["stripe_payment_intent_id"], name: "index_shop_orders_on_stripe_payment_intent_id", unique: true
+    t.check_constraint "guest_key IS NULL AND guest_email IS NULL OR guest_key IS NOT NULL AND buyer_id IS NULL AND kind::text = 'download'::text", name: "guest_downloads_only"
+  end
+
   create_table "sign_in_links", force: :cascade do |t|
     t.string "email", null: false
     t.bigint "user_id"
@@ -844,6 +904,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120002) do
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
     t.string "stripe_monthly_product_id"
+    t.text "support_message"
     t.index ["profile_id"], name: "index_support_pages_on_profile_id", unique: true
   end
 
@@ -1047,6 +1108,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120002) do
   add_foreign_key "links", "campaign_channels", on_delete: :nullify
   add_foreign_key "links", "custom_domains", on_delete: :nullify
   add_foreign_key "links", "link_campaigns"
+  add_foreign_key "links", "shop_listings"
   add_foreign_key "links", "users"
   add_foreign_key "media_assets", "posts", on_delete: :nullify
   add_foreign_key "media_assets", "users", on_delete: :cascade
@@ -1081,6 +1143,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_11_29_120002) do
   add_foreign_key "reports", "users", column: "reporter_id", on_delete: :nullify
   add_foreign_key "reports", "users", column: "resolved_by_id", on_delete: :nullify
   add_foreign_key "resources", "brand_pages", column: "page_id"
+  add_foreign_key "shop_listings", "profiles"
+  add_foreign_key "shop_orders", "shop_listings"
+  add_foreign_key "shop_orders", "users", column: "buyer_id", on_delete: :nullify
   add_foreign_key "sign_in_links", "users", on_delete: :cascade
   add_foreign_key "subscriptions", "users"
   add_foreign_key "support_pages", "profiles", on_delete: :cascade

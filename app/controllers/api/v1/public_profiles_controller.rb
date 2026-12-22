@@ -24,12 +24,14 @@ module Api
           @spark = LinkClickSeriesService.call(@profile_links.map(&:link_id), days: 7)
           # thin.ly Support: nil unless a visitor could really pay here.
           @support = SupportPayments::PublicBlock.for(@profile)
+          @shop = ShopListing.storefront(@profile)
           # Creator pages, phase 2: the first page of the grid comes with the
           # profile, so the page paints in one request.
           access = PostAccess.new(@profile, current_user)
           if PublicPosts.visible_to?(@profile, current_user)
             @grid = PublicPosts.page(@profile, access: access)
             @posts_count = PublicPosts.scope(@profile).count
+            @exclusives_count = PublicPosts.scope(@profile).where(audience: "members").count if @profile.members_enabled?
             @highlights = PublicPosts.highlights(@profile)
           end
           # Phase 3: the tiers a visitor can join, and their own membership.

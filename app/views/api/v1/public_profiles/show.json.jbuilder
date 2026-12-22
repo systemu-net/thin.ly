@@ -34,6 +34,8 @@ else
 
   # thin.ly Support — what a visitor may see and pay for here, or null.
   json.support @support
+  json.shop @shop
+  json.exclusives_count @exclusives_count if @exclusives_count
 
   # Creator pages, phase 3: memberships, when switched on for this creator.
   # `members_live`: visitors can join right now (the creator's Stripe account

@@ -150,14 +150,14 @@ same way (`members` says how many of a row's supporters are members).
   hidden one is left out entirely. There are no likes: visitors are not signed
   in, so a count could be inflated by anyone.
 
-## Deliberately not built yet
+## Other creator features
 
-- **Memberships** (recurring support and tiers). This needs its own guard in the
-  platform subscription webhook so a supporter's subscription can never be read
-  as a thin.ly plan.
-- **Shop** (digital products, tickets, member prices).
-- **Posts** (public and members-only) and a gallery.
-- **Emails**: the creator is not emailed about a new supporter, replies are not
-  emailed to supporters, and there is no newsletter to supporters or export.
-- Supporter-covers-the-fee, coupons, gifts, wishlists and commissions.
-- Embeddable buttons and widgets for other sites.
+Digital downloads and prepaid commissions reuse the Connect setup above. See
+[Creator shop](CREATOR_SHOP.md) for private storage, test purchases, exclusive
+posts and the rollout checklist. Shop sales are orders, not tips: they do not
+appear on the supporters wall or increase the support goal.
+
+Membership tiers and posts are separate [creator features](CREATOR_PAGES.md).
+Shop receipts do not enroll buyers in newsletters or grant a membership.
+Tickets, member-only pricing, coupons, gifts, wishlists and embeddable shop
+widgets are not included.

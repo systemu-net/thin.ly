@@ -33,6 +33,12 @@ module LinkGovernance
   # Returns a URL string. The `context` hash carries request metadata:
   #   { country:, device_type:, referrer:, timestamp: }
   def resolve_destination(context = {})
+    if shop_listing_id?
+      return unless shop_live? && shop_listing.published? && ShopListing.ready?(shop_listing.profile)
+
+      return shop_listing.product_url
+    end
+
     return governance_redirect(:paused)  if paused?
     return governance_redirect(:expired) if expired_or_over_cap?
     return original_url unless governance_enabled?
@@ -65,6 +71,11 @@ module LinkGovernance
 
   # Swap the destination URL and maintain a full history trail.
   def update_destination!(new_url, user: nil, reason: nil, ip_address: nil)
+    if shop_listing_id?
+      errors.add(:original_url, "is managed by the shop listing")
+      raise ActiveRecord::RecordInvalid, self
+    end
+
     old_url = original_url
     transaction do
       destination_histories.where(active_until: nil).update_all(active_until: Time.current)

@@ -26,6 +26,10 @@ module Api
 
       # POST /api/v1/links/:link_lookup_code/routing_rules
       def create
+        if @link.shop_listing_id?
+          return render json: { errors: [ "Shop links always open their product." ] }, status: :unprocessable_content
+        end
+
         @rule = @link.routing_rules.build(rule_params)
 
         if @rule.save
