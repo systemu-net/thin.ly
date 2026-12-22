@@ -3,9 +3,12 @@ module ReportsPresenter
   module_function
 
   def subject_label(report)
+    return "#{report.subject_type} ##{report.subject_id} (restricted report ##{report.id})" if report.reason == "child_safety"
+
     subject = report.subject
     case subject
     when Profile then "@#{subject.handle}#{" (#{subject.display_name})" if subject.display_name.present?}"
+    when Post then "Post ##{subject.id} by @#{subject.profile.handle}"
     # Phase 4: who wrote it, where, and what it says.
     when Comment
       writer = subject.user.profile&.handle
@@ -19,6 +22,7 @@ module ReportsPresenter
   def href(subject)
     case subject
     when Profile then "/@#{subject.handle}"
+    when Post then subject.page_path
     when Comment then "/@#{subject.post.profile.handle}/p/#{subject.post.code}?comment=#{subject.id}"
     end
   end
@@ -26,6 +30,7 @@ module ReportsPresenter
   def public?(subject)
     case subject
     when Profile then subject.is_public?
+    when Post then subject.published?
     when Comment then subject.visible?
     end
   end
@@ -43,7 +48,7 @@ module ReportsPresenter
         type: report.subject_type,
         id: report.subject_id,
         label: subject_label(report),
-        href: href(subject),
+        href: report.reason == "child_safety" ? nil : href(subject),
         public: public?(subject),
         # A comment's own state: visible, held (by hidden words) or removed.
         state: subject.is_a?(Comment) ? subject.status : nil

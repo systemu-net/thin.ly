@@ -47,6 +47,8 @@ class MediaPipeline
   end
 
   def call
+    raise ChildSafety::Unavailable, "Photo processing paused" unless MediaStorage.photo_uploads_enabled?
+
     asset.update!(status: "processing", error: nil)
     Dir.mktmpdir("media") do |dir|
       source = File.join(dir, "source")
@@ -57,6 +59,24 @@ class MediaPipeline
       master = File.join(dir, "master.webp")
       make_master(source, reader, master)
       width, height = dimensions(master)
+
+      if Rails.env.production? && [ width, height ].min < 100
+        raise Unreadable, "Use a photo at least 100 pixels wide and tall."
+      end
+      safety = ChildSafety.check(master)
+      case safety
+      when ChildSafety::HiveCombined::Signal
+        incident = MediaSafetyCase.open!(asset, safety)
+        incident.respond!(storage: storage, source: source)
+        return MediaAsset.find_by(id: asset.id)
+      when :clear, :hold
+        decision, labels = verdict_of(moderation.check(master))
+        raise ChildSafety::Unavailable, "Invalid moderation result" unless %i[ok hold].include?(decision)
+
+        decision = :hold if safety == :hold
+      else
+        raise ChildSafety::Unavailable, "Invalid photo check"
+      end
 
       variants = { "master" => { "path" => master, "width" => width, "height" => height } }
       MediaAsset::WIDTHS.each do |target|
@@ -71,8 +91,7 @@ class MediaPipeline
       make_grid(master, grid, width, height)
       variants["grid"] = { "path" => grid, "width" => MediaAsset::GRID[0], "height" => MediaAsset::GRID[1] }
 
-      decision, labels = verdict_of(moderation.check(master))
-      stored = store(variants)
+      stored = store(variants, held: decision == :hold)
       asset.update!(
         status: decision == :hold ? "held" : "ready",
         width: width, height: height,
@@ -88,7 +107,7 @@ class MediaPipeline
     asset
   rescue Unreadable, MiniMagick::Error, MiniMagick::Invalid => e
     message = e.is_a?(Unreadable) ? e.message : "We couldn't process this photo. It may be damaged or too large."
-    Rails.logger.info("[media #{asset.id}] failed: #{e.class}: #{e.message.to_s.first(300)}")
+    Rails.logger.info("[media #{asset.id}] failed: #{e.class}")
     asset.update!(status: "failed", error: message)
     storage.delete(asset.upload_key)
     asset
@@ -215,10 +234,11 @@ class MediaPipeline
   end
 
   # Uploads every size under the asset's visibility and records what is there.
-  def store(variants)
-    cache = asset.private? ? CACHE_PRIVATE : CACHE_FOREVER
+  def store(variants, held:)
+    restricted = held || asset.private?
+    cache = restricted ? CACHE_PRIVATE : CACHE_FOREVER
     variants.to_h do |name, file|
-      key = asset.variant_key(name)
+      key = asset.variant_key(name, prefix: restricted ? "private" : "public")
       storage.upload(key, file["path"], content_type: "image/webp", cache_control: cache)
       [ name, { "key" => key, "width" => file["width"], "height" => file["height"], "bytes" => File.size(file["path"]) } ]
     end

@@ -8,6 +8,36 @@ RSpec.describe "Posts (public)", type: :request do
   let(:creator) { profile.user }
 
   describe "what is visible" do
+    it "reports upload availability to the owner even when photos are off" do
+      allow(MediaStorage).to receive(:configured?).and_return(false)
+      get "/api/v1/current_user", headers: auth_headers(creator)
+      expect(response.parsed_body["user"]).to include("posts_enabled" => true, "photo_uploads_enabled" => false)
+      get "/api/v1/profiles/maria", headers: auth_headers(creator)
+      expect(response.parsed_body).to include("photo_uploads_enabled" => false)
+      get "/api/v1/profiles/maria"
+      expect(response.parsed_body).not_to have_key("photo_uploads_enabled")
+    end
+
+    it "previews text in the grid without revealing members-only words" do
+      profile.enable_feature!(:members)
+      words = "A long story. " * 25
+      story = publish_post(profile, photos: 0, caption: words)
+      exclusive = publish_post(profile, photos: 0, caption: "Members secret", audience: "members")
+
+      get "/api/v1/profiles/maria/posts"
+      tiles = response.parsed_body["posts"].index_by { |tile| tile["code"] }
+      expect(tiles[story.code]).to include("cover" => nil, "text_preview" => words.squish.truncate(180))
+      expect(tiles[exclusive.code]).to include("locked" => true, "text_preview" => nil)
+      expect(response.body).not_to include("Members secret")
+
+      get "/api/v1/profiles/maria/posts/#{story.code}"
+      expect(response.parsed_body["post"]).to include("caption" => words, "photos" => [])
+      get "/api/v1/profiles/maria/posts/#{exclusive.code}"
+      expect(response.parsed_body["post"]).to include("caption" => nil, "locked" => true)
+      get "/api/v1/profiles/maria/posts", headers: auth_headers(creator)
+      expect(response.parsed_body["posts"].find { |tile| tile["code"] == exclusive.code }["text_preview"]).to eq("Members secret")
+    end
+
     it "shows only published posts of public pages with posts switched on" do
       published = publish_post(profile, caption: "Out")
       profile.posts.create!(user: creator, caption: "Draft")
@@ -214,10 +244,11 @@ RSpec.describe "Posts (public)", type: :request do
   describe "highlights" do
     it "opens with the published posts in the creator's order" do
       first = publish_post(profile)
-      second = publish_post(profile)
+      second = publish_post(profile, caption: "A note", photos: 0)
       draft = profile.posts.create!(user: creator)
       collection = profile.collections.create!(title: "Work")
       collection.assign_posts!([ second.id, draft.id, first.id ])
+      expect(collection.cover).to eq(first.photos.first)
 
       get "/api/v1/profiles/maria/highlights/#{collection.id}"
 

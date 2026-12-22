@@ -3,11 +3,10 @@
 # service says why; a held photo waits for a person (Team → Reports → Photos).
 #
 #   MEDIA_MODERATION=rekognition   Amazon Rekognition (production's default)
-#   MEDIA_MODERATION=off           nothing is checked
+#   MEDIA_MODERATION=off           local use only; production intake closes
 #
 # Development and test let everything through, so local work never calls AWS.
-# Child-safety hash matching (Thorn Safer or PhotoDNA) joins this before the
-# public launch.
+# The child-safety check precedes this separate, ordinary review queue.
 module MediaModeration
   module_function
 
@@ -21,9 +20,10 @@ module MediaModeration
   end
 
   def build(env: Rails.env, setting: ENV["MEDIA_MODERATION"])
+    return Rekognition.new if env.to_s == "production"
+
     choice = setting.to_s.strip.downcase
-    choice = (env.to_s == "production" ? "rekognition" : "off") if choice.empty?
-    return AllowAll.new if choice == "off" || UploadStorage.local?(env: env)
+    return AllowAll.new if choice.empty? || choice == "off" || UploadStorage.local?(env: env)
 
     Rekognition.new
   end

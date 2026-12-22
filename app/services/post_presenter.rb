@@ -15,6 +15,7 @@ module PostPresenter
     {
       code: post.code,
       photos_count: post.photos_count,
+      text_preview: (post.caption&.squish&.truncate(180) unless photo || locked),
       pinned: post.pinned?,
       aspect: post.aspect,
       published_at: post.published_at&.iso8601,
@@ -103,6 +104,7 @@ module PostPresenter
   # its first photo, and what it has brought so far.
   def calendar(post, stats: {})
     photo = post.photos.first
+    photo = nil unless photo&.ready?
     {
       id: post.id,
       code: post.code,

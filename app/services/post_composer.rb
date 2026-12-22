@@ -35,7 +35,7 @@ class PostComposer
       assign_photos(params[:photo_ids], params[:alt_texts]) if params.key?(:photo_ids)
       assign_alt_texts(params[:alt_texts]) if params.key?(:alt_texts) && !params.key?(:photo_ids)
       move_to(params[:status].to_s, params[:scheduled_at]) if params[:status].present?
-      check_shown_photos!
+      check_content!
       pin(params[:pinned]) if params.key?(:pinned)
     end
     # After the transaction: moving files can't be rolled back, so it runs
@@ -151,11 +151,11 @@ class PostComposer
     raise ArgumentError, "Pick a date and time to post it."
   end
 
-  # A post visitors can see (or soon will) always has photos ready to show.
-  def check_shown_photos!
+  # Edits without a status transition still need the final text and photo set checked.
+  def check_content!
     return unless post.published? || post.scheduled?
 
-    problem = post.photo_problem(post.photos.reload.to_a)
+    problem = post.content_problem(post.photos.reload.to_a)
     raise ArgumentError, problem if problem
   end
 

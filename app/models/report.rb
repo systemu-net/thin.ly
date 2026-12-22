@@ -32,17 +32,17 @@ class Report < ApplicationRecord
   REASONS = %w[spam scam harassment hate violence sexual child_safety self_harm impersonation copyright other].freeze
   URGENT_REASONS = %w[child_safety self_harm violence].freeze
   STATUSES = %w[open actioned dismissed].freeze
-  # What can be reported: pages and (phase 4) comments. Posts and messages
-  # join in later phases.
-  SUBJECT_TYPES = %w[Profile Comment].freeze
+  SUBJECT_TYPES = %w[Profile Comment Post].freeze
 
   belongs_to :reporter, class_name: "User", optional: true, inverse_of: :reports_made
-  belongs_to :subject, polymorphic: true
+  # Keep a report resolvable even when the author deleted its subject.
+  belongs_to :subject, polymorphic: true, optional: true
   belongs_to :resolved_by, class_name: "User", optional: true
 
   validates :reason, inclusion: { in: REASONS }
   validates :status, inclusion: { in: STATUSES }
   validates :subject_type, inclusion: { in: SUBJECT_TYPES }
+  validates :subject, presence: true, on: :create
   validates :details, length: { maximum: 2000 }
   validates :resolution_note, length: { maximum: 2000 }
 

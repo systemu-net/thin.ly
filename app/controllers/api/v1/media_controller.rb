@@ -18,7 +18,7 @@ module Api
 
       skip_before_action :verify_authenticity_token
       before_action :authenticate_user!, except: :local_upload
-      before_action :ensure_storage
+      before_action :ensure_uploads, only: %i[create complete local_upload]
       before_action :set_asset, only: %i[show complete update destroy]
       idempotent :create
 
@@ -39,7 +39,7 @@ module Api
         return render json: { error: "That file is empty." }, status: :unprocessable_content unless byte_size.positive?
 
         asset = current_user.media_assets.create!(content_type: content_type, byte_size: byte_size)
-        render json: { media: asset.api_json, upload: MediaStorage.backend.upload_target(asset.upload_key, content_type: content_type) },
+        render json: { media: asset.api_json, upload: MediaStorage.backend.upload_target(asset.upload_key, content_type: content_type, byte_size: byte_size) },
                status: :created
       end
 
@@ -56,7 +56,11 @@ module Api
           return render json: { media: @asset.api_json }, status: :content_too_large
         end
 
-        @asset.update!(status: "uploaded", uploaded_at: Time.current, byte_size: arrived[:byte_size])
+        @asset.with_lock do
+          return render json: { media: @asset.api_json } unless @asset.status == "uploading"
+
+          @asset.update!(status: "uploaded", uploaded_at: Time.current, byte_size: arrived[:byte_size])
+        end
         MediaProcessJob.perform_later(@asset.id)
         render json: { media: @asset.reload.api_json }, status: :accepted
       end
@@ -87,6 +91,10 @@ module Api
       end
 
       def destroy
+        if @asset.post_id?
+          return render json: { error: "Remove this photo by editing its post." }, status: :unprocessable_content
+        end
+
         @asset.destroy!
         head :no_content
       end
@@ -118,8 +126,8 @@ module Api
         render json: { error: e.message }, status: :unprocessable_content
       end
 
-      def ensure_storage
-        return if MediaStorage.configured?
+      def ensure_uploads
+        return if MediaStorage.photo_uploads_enabled?
 
         render json: { error: "Photos are being switched on — they'll be here soon." }, status: :service_unavailable
       end

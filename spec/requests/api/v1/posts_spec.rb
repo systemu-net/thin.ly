@@ -158,13 +158,46 @@ RSpec.describe "Posts (studio)", type: :request do
       expect(post_record.reload.photos_count).to eq(2)
     end
 
-    it "won't leave a published post with no photos" do
-      post_record = publish_post(profile)
+    it "publishes and edits text without storage but rejects an empty edit" do
+      allow(MediaStorage).to receive(:configured?).and_return(false)
+      expect(MediaStorage).not_to receive(:backend)
+      data = compose(caption: "Hello #World", photo_ids: [], status: "published").fetch("post")
+      expect(data).to include("photos" => [], "status" => "published")
+      record = Post.find(data.fetch("id"))
+      expect(record.tags.pluck(:name)).to eq([ "world" ])
+      change(record, caption: "Edited")
+      expect(response).to have_http_status(:ok)
+      change(record, caption: " \n\t")
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(record.reload.caption).to eq("Edited")
+    end
+
+    it "schedules a text draft and publishes it when due" do
+      draft = compose(caption: "Later", status: "draft").fetch("post")
+      record = Post.find(draft.fetch("id"))
+      change(record, status: "scheduled", scheduled_at: 1.hour.from_now.iso8601)
+      expect(record.reload).to be_scheduled
+      travel 2.hours do
+        PublishDuePostsJob.new.perform
+        expect(record.reload).to be_published
+      end
+    end
+
+    it "only removes the last photo when the post still has text" do
+      post_record = publish_post(profile, caption: nil)
+
+      delete "/api/v1/media/#{post_record.photos.first.id}", headers: auth_headers(creator)
+      expect(response).to have_http_status(:unprocessable_content)
 
       change(post_record, photo_ids: [])
 
       expect(response).to have_http_status(:unprocessable_content)
       expect(post_record.reload.photos.count).to eq(1)
+
+      change(post_record, photo_ids: [], caption: "Now just words")
+      expect(response).to have_http_status(:ok)
+      expect(post_record.reload.photos).to be_empty
+      expect(post_record.photos_count).to eq(0)
     end
 
     it "pins up to three, archives and restores" do
@@ -303,7 +336,7 @@ RSpec.describe "Posts (studio)", type: :request do
         expect(body["posts"].map { |item| item.values_at("code", "at") })
           .to eq([ [ soon.code, "2026-11-24T09:00:00Z" ], [ draft.code, "2026-11-25T09:00:00Z" ] ])
 
-        # A day that's gone, or a draft with no photo, says why.
+        # A day that's gone, or a draft with no content, says why.
         change(soon, status: "scheduled", scheduled_at: "2026-11-10T09:00:00.000Z")
         expect(response).to have_http_status(:unprocessable_content)
         expect(soon.reload.scheduled_at).to eq(Time.utc(2026, 11, 24, 9))

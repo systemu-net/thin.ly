@@ -92,7 +92,7 @@ module PendingSchedule
 
   def schedule(post, photos, at)
     post.reload
-    problem = post.photo_problem(photos)
+    problem = post.content_problem(photos)
     return give_up(post, problem) if problem
     return give_up(post, "Its photos weren't ready in time.") if at <= Time.current
 

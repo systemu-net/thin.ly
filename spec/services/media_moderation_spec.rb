@@ -3,9 +3,9 @@ require "rails_helper"
 # CREATOR_PAGES.md §9: each photo is checked before anyone else sees it.
 RSpec.describe MediaModeration do
   describe ".build" do
-    it "checks with Rekognition in production unless switched off, and never locally" do
+    it "cannot bypass Rekognition in production and never calls it locally" do
       expect(described_class.build(env: "production", setting: nil)).to be_a(MediaModeration::Rekognition)
-      expect(described_class.build(env: "production", setting: "off")).to be_a(MediaModeration::AllowAll)
+      expect(described_class.build(env: "production", setting: "off")).to be_a(MediaModeration::Rekognition)
       expect(described_class.build(env: "development", setting: "rekognition")).to be_a(MediaModeration::AllowAll)
       expect(described_class.build(env: "test", setting: nil)).to be_a(MediaModeration::AllowAll)
     end

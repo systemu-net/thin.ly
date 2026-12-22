@@ -258,7 +258,7 @@ early. Social features then make the pages feel alive.
   - "⋯" on every page → **Report this page** (anyone, signed in or not; 11 plain reasons) or **Block @handle**.
   - Creators block a supporter who paid while signed in, from Earnings.
   - A block works both ways: no new supports, and the blocked person's supports leave the public wall.
-  - Child-safety, self-harm and violence reports email the admins at once.
+  - Child-safety reports page the restricted on-call contact by reference only; self-harm and violence reports notify admins.
   - Admins work the queue at `/admin/reports`: dismiss, acted on, or make the page private.
 - **The new-supporter email**, the moment Stripe confirms a support, once per support. It can be switched off under Settings → Billing → Emails. There's an in-app notice too (`/api/v1/notifications`); the bell is phase 4.
 - **Link previews** for `/@handle`: the creator's name, bio, photo, canonical address and JSON-LD. Private and unknown handles get `noindex`. Verified for X, LinkedIn, Slack, Facebook/WhatsApp and iMessage crawlers.
@@ -271,7 +271,7 @@ early. Social features then make the pages feel alive.
 **Different from the plan**
 - **ImageMagick (through `image_processing`) instead of libvips.** Production already installs ImageMagick (`.ebextensions/01_packages.config`), and libvips isn't packaged there. Switching later is a one-line backend change plus the library on the servers.
 - **A ~160-byte blurred WebP data URI instead of a blurhash.** The browser shows it directly, with no decoder.
-- **Moderation is a hook that lets everything through.** Nothing is public until phase 2, so Amazon Rekognition is added then, before posts go public.
+- **Production intake is disabled by default.** Follow the [safety runbook](deploy/creator-media/SAFETY.md) before enabling photos.
 
 **Measured**
 - A 12-megapixel, 9.9 MB photo processes in **1.9 s**. Its 1080-px size is **52 KB** (the target was ≤ 150 KB) and the placeholder is **159 bytes**.
@@ -318,7 +318,10 @@ early. Social features then make the pages feel alive.
 ### Phase 2 as built (2026-11-27)
 
 Behind the per-creator switch: `bin/rails "thinly:creator_pages:enable[handle]"` (and `:disable`, `:list`),
-or `CREATOR_FEATURES=posts` for everyone. Without it, a page looks exactly as before.
+or `CREATOR_FEATURES=posts` for everyone. Development defaults to `posts,members`
+for every creator. Set `CREATOR_FEATURES=""` to exercise individual opt-ins instead.
+To run without a tunnel, start Rails on localhost:3000, then run
+`VITE_API_URL= VITE_BACKEND=http://localhost:3000 npm run dev` in onetime.
 
 **What visitors get**
 - **The page:**
@@ -346,6 +349,7 @@ or `CREATOR_FEATURES=posts` for everyone. Without it, a page looks exactly as be
   - pin, edit, share, archive and delete;
   - a highlights editor: name, posts in order, and the cover.
 - **The composer:**
+  - write up to 2,200 characters, attach photos, or both. Publishing and scheduling require nonblank text or at least one ready photo. Every attached photo must be ready;
   - up to 10 photos, each uploading the moment it's added, then made upright with location data removed;
   - **Shape:** 4:5, 1:1 or 1.91:1;
   - **Focal point:** a tap on the photo, which re-cuts its grid tile;
@@ -358,7 +362,7 @@ or `CREATOR_FEATURES=posts` for everyone. Without it, a page looks exactly as be
 - **Scheduling:** `publish_due_posts` runs every minute. A post that can't go out, such as one with a held photo, returns to drafts with a notice.
 
 **Safety**
-- Photos are checked with Amazon Rekognition in production by default (`MEDIA_MODERATION=off` turns it off). Development and test never call AWS.
+- Production creator photos require the child-safety gate and Rekognition. Setting `MEDIA_MODERATION=off` closes intake. Local checks do not send photos to either provider.
 - A photo is held at ≥ 80% confidence for explicit content, violence, visually disturbing content or hate symbols; the labels are kept.
 - Held photos wait for staff under Team → Reports → **Held photos** (allow, or remove with its files), and a post with a held photo can't go out.
 
@@ -386,7 +390,7 @@ or `CREATOR_FEATURES=posts` for everyone. Without it, a page looks exactly as be
 3. Switch posts on for @sdemian and the beta creators.
 4. **CDN CORS:** media.thin.ly should allow `GET` from thin.ly, so the story image can include the photo. Without it, the image is made with the name and link only.
 5. Run the Web Vitals migration (`20261127170001`). After a week of beta traffic, read Team → **Page speed** on phones: that's the speed "done when".
-6. **Before the public launch:** child-safety hash matching (Thorn Safer or PhotoDNA) and the NCMEC runbook (§9, §11).
+6. **Before any public photo intake:** complete provider enrollment, training and drills in the [safety runbook](deploy/creator-media/SAFETY.md).
 
 **Not built yet from this phase:** the heritage import for @sdemian (§18).
 
@@ -601,7 +605,7 @@ The owner asked for "a cover like on LinkedIn, with the photo on it" in place of
   - for the owner only: `cover_media_id` and `cover_photo_status`;
   - the private-page placeholder has no cover.
 - **Removed:** the old `cover` array, `PublicPosts.cover` and `CoverStrip`.
-- **In production,** covers need the same media storage as post photos (`MEDIA_BUCKET` and the CDN, §9). Until that's set up, the upload is refused with "Photos are being switched on…", shown in the owner bar.
+- **In production,** covers require the same independent upload gate and checks as post photos (§9), even when creator posts are off.
 
 **Checked**
 - **Specs:** a new `profile_cover_spec`, which checks:
@@ -1088,7 +1092,7 @@ The owner asked whether the MCP server is ready for AI agents to schedule posts,
   - `unschedule_post`: moves a post back to drafts. A post that's already out stays out.
   - `list_posts`: posts with one status, and their ids. Scheduled by default, soonest first.
   - `get_calendar`: what went out and what's coming, by day, up to 45 days at a time. Days are in a time zone the agent names (UTC by default).
-- Posts are photo posts: at least one photo and a caption. The tools and the server's instructions say there are no text-only posts.
+- `create_post` requires a caption. Omit `photo_urls` or pass an empty list for a text-only post.
 - A photo has to be ready before its post can be scheduled. `create_post` waits up to 25 seconds for its photos, then:
   - if they're ready, the post is scheduled, or saved as a draft when no time was given;
   - if they aren't, a post with a time is saved as a draft that schedules itself once they are. The reply says which happened.
@@ -1259,15 +1263,15 @@ reconciled nightly by a job.
 
 ## 9. Photos and videos: upload, process, deliver
 
-1. **Upload.** The browser calls `POST /api/v1/media/presign`, extending today's `S3Uploads`.
+1. **Upload.** The browser calls `POST /api/v1/media`; the S3 signature binds file size, type and the write-once condition.
    - Allowed types: JPEG, PNG, WebP, GIF, HEIC. Limits: 25 MB per photo, 500 MB per video.
-   - The file goes **straight to S3** at a private key, `media/originals/<user>/<uuid>`, so the app server never carries it.
+   - The file goes **straight to S3** at a private key, `media/uploads/<token>`.
    - Then `POST /api/v1/media/:id/complete` queues processing.
-2. **Process.** `MediaProcessJob` runs in Sidekiq with libvips (`image_processing` + `ruby-vips`; libvips is added to the Elastic Beanstalk image through a platform hook in phase 1):
+2. **Process.** `MediaProcessJob` runs in Sidekiq with ImageMagick via MiniMagick:
    - rotate upright and **strip all metadata** (location included);
    - make widths 320, 640, 1080 and 1440 in WebP (AVIF later), plus the 4:5 grid crop at the chosen focal point;
    - compute the blurhash and dominant colour, and record the true width and height.
-3. **Check.** Amazon Rekognition content moderation runs on each photo. Anything above the threshold is held for review before anyone sees it. Child-abuse hash matching (Thorn Safer or Microsoft PhotoDNA), with the NCMEC reporting runbook, is in place **before** the public launch.
+3. **Check before variants.** The optional Hive/Thorn Combined adapter needs enterprise onboarding. Signals create restricted cases without previews; an incomplete check prevents publication. Rekognition runs separately and ordinary review variants stay private until approved. See [launch requirements and incident response](deploy/creator-media/SAFETY.md).
 4. **Deliver.** A `media.thin.ly` CloudFront distribution sits in front of the bucket.
    - Public sizes use immutable keys cached for a year.
    - Members-only and paid media need **CloudFront signed URLs** (one hour). Only the blurred preview is public.

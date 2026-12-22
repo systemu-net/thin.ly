@@ -1,4 +1,4 @@
-# A photo post made from links to its photos, for MCP's create_post. Each
+# A text post with optional photo links, for MCP's create_post. Each
 # photo is brought in (MediaImport, counted like an upload), then it waits up
 # to READY_WAIT for their sizes and saves the post:
 #
@@ -38,9 +38,8 @@ class PostFromLinks
 
   # What can be told before any photo is fetched.
   def validate!
-    raise Error, "Add at least one photo link: posts are photo posts." if urls.empty?
     raise Error, "A post can have up to #{Post::MAX_PHOTOS} photos." if urls.size > Post::MAX_PHOTOS
-    raise Error, "Write a caption for the post." if caption.strip.empty?
+    raise Error, "Write a caption for the post." if caption.blank?
     raise Error, "A caption can be up to #{ActiveSupport::NumberHelper.number_to_delimited(Post::CAPTION_LIMIT)} characters." if caption.length > Post::CAPTION_LIMIT
 
     self
@@ -80,6 +79,8 @@ class PostFromLinks
 
   # The sizes are made in the background (MediaProcessJob); in tests, at once.
   def wait_for_photos
+    return if assets.empty?
+
     deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + READY_WAIT
     ids = assets.map(&:id)
     MediaAsset.uncached do

@@ -13,7 +13,7 @@ module Api
 
         def index
           status = Report::STATUSES.include?(params[:status]) ? params[:status] : "open"
-          reports = Report.where(status: status)
+          reports = visible_reports.where(status: status)
                           .order(created_at: status == "open" ? :asc : :desc)
                           .includes(:subject, :reporter, :resolved_by)
                           .limit(200).to_a
@@ -21,26 +21,33 @@ module Api
           # writers and posts, in two more queries.
           comments = reports.map(&:subject).grep(Comment)
           ActiveRecord::Associations::Preloader.new(records: comments, associations: [ { user: :profile }, { post: :profile } ]).call
+          posts = reports.map(&:subject).grep(Post)
+          ActiveRecord::Associations::Preloader.new(records: posts, associations: :profile).call
           render json: {
             reports: reports.map { |report| ReportsPresenter.json(report, open_counts) },
-            open: Report.unresolved.count
+            open: visible_reports.unresolved.count
           }
         end
 
         def update
-          report = Report.find_by(id: params[:id])
+          report = visible_reports.find_by(id: params[:id])
           return render json: { error: "Report not found" }, status: :not_found unless report
 
           status = params[:status].to_s
           return render json: { error: "Status must be open, actioned or dismissed." }, status: :unprocessable_content unless Report::STATUSES.include?(status)
 
           Report.transaction do
+            report.lock!
             if ActiveModel::Type::Boolean.new.cast(params[:make_page_private]) && report.subject.is_a?(Profile)
               profile = report.subject
               profile.update!(privacy: profile.privacy.to_h.merge("is_public" => false))
             end
             # Phase 4: acting on a reported comment takes it down for everyone.
             PostComments.remove!(report.subject, by: current_user) if status == "actioned" && report.subject.is_a?(Comment)
+            if status == "actioned" && report.subject.is_a?(Post)
+              report.subject.lock!
+              report.subject.archive! if report.subject.published?
+            end
             report.resolve!(by: current_user, status: status, note: params[:note])
           end
           render json: { report: ReportsPresenter.json(report.reload, open_counts) }
@@ -52,8 +59,14 @@ module Api
           head :not_found unless current_user.admin?
         end
 
+        def visible_reports
+          return Report.all if ChildSafety.responder_ids.include?(current_user.id)
+
+          Report.where.not(reason: "child_safety")
+        end
+
         def open_counts
-          @open_counts ||= Report.unresolved.group(:subject_type, :subject_id).count
+          @open_counts ||= visible_reports.unresolved.group(:subject_type, :subject_id).count
         end
       end
     end
