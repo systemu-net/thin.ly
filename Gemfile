@@ -70,7 +70,7 @@ gem "octokit", "~> 10.0"
 
 gem "googleauth", "~> 1.18"
 gem "google-apis-safebrowsing_v4", "~> 0.24.0"
-gem "json", "2.21.2"
+gem "json", "3.3.1"
 gem "bigdecimal", "4.1.3"
 gem "bcrypt", "3.1.22"
 
