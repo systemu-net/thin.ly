@@ -91,20 +91,31 @@ class MediaPipeline
       make_grid(master, grid, width, height)
       variants["grid"] = { "path" => grid, "width" => MediaAsset::GRID[0], "height" => MediaAsset::GRID[1] }
 
-      stored = store(variants, held: decision == :hold)
-      asset.update!(
-        status: decision == :hold ? "held" : "ready",
-        width: width, height: height,
-        variants: stored,
-        placeholder: placeholder(master),
-        dominant_color: dominant_color(master),
-        moderation: { "decision" => decision.to_s, "labels" => labels, "by" => moderation.class.name&.demodulize,
-                      "at" => Time.current.iso8601 }.compact,
-        processed_at: Time.current
-      )
+      preview = placeholder(master)
+      color = dominant_color(master)
+      # A deletion or audience change can commit during the provider checks.
+      # Only hold the row lock for the final placement, not image processing.
+      asset.with_lock do
+        stored = store(variants, held: decision == :hold)
+        asset.update!(
+          status: decision == :hold ? "held" : "ready",
+          width: width, height: height,
+          variants: stored,
+          placeholder: preview,
+          dominant_color: color,
+          moderation: { "decision" => decision.to_s, "labels" => labels, "by" => moderation.class.name&.demodulize,
+                        "at" => Time.current.iso8601 }.compact,
+          processed_at: Time.current
+        )
+      end
     end
     storage.delete(asset.upload_key)
     asset
+  rescue ActiveRecord::RecordNotFound => e
+    raise unless e.model == MediaAsset.name
+
+    # Deletion recorded the cleanup; don't create variants or remove evidence.
+    nil
   rescue Unreadable, MiniMagick::Error, MiniMagick::Invalid => e
     message = e.is_a?(Unreadable) ? e.message : "We couldn't process this photo. It may be damaged or too large."
     Rails.logger.info("[media #{asset.id}] failed: #{e.class}")
@@ -125,12 +136,14 @@ class MediaPipeline
       grid = File.join(dir, "grid.webp")
       make_grid(source, grid, master["width"], master["height"])
 
-      key = asset.variant_key("grid#{SecureRandom.alphanumeric(8).downcase}")
-      storage.upload(key, grid, content_type: "image/webp", cache_control: asset.private? ? CACHE_PRIVATE : CACHE_FOREVER)
-      old = asset.variants.dig("grid", "key")
-      tile_w, tile_h = MediaAsset::GRID
-      asset.update!(variants: asset.variants.merge("grid" => { "key" => key, "width" => tile_w, "height" => tile_h, "bytes" => File.size(grid) }))
-      storage.delete(old) if old && old != key
+      asset.with_lock do
+        key = asset.variant_key("grid#{SecureRandom.alphanumeric(8).downcase}")
+        storage.upload(key, grid, content_type: "image/webp", cache_control: asset.private? ? CACHE_PRIVATE : CACHE_FOREVER)
+        old = asset.variants.dig("grid", "key")
+        tile_w, tile_h = MediaAsset::GRID
+        asset.update!(variants: asset.variants.merge("grid" => { "key" => key, "width" => tile_w, "height" => tile_h, "bytes" => File.size(grid) }))
+        storage.delete(old) if old && old != key
+      end
     end
     asset
   end

@@ -85,6 +85,10 @@ Configure the web and worker consistently. Never paste keys into chat.
   for two minutes pauses intake; the recovery job retries every two minutes
   even during a pause. This does not replace independent paging. An SMTP
   acceptance timestamp is **not** acknowledgment or case resolution.
+- Monitor the age and count of pending `MediaFileCleanup` rows without
+  logging file keys. The same job retries them after lock contention or
+  storage failures. Only the safety case may remove its original after
+  preservation. Investigate a growing backlog; do not bulk-delete originals.
 - Stage guest reports, takedowns, blocks, appeal, text posts, covers, public
   and member photos, locked reads, and rollbacks. Record approvers, test
   date, evidence location and next review in the restricted operations system.

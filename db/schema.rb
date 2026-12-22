@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000005) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -476,6 +476,15 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000005) do
     t.index ["status", "created_at"], name: "index_media_assets_on_status_and_created_at"
     t.index ["token"], name: "index_media_assets_on_token", unique: true
     t.index ["user_id", "created_at"], name: "index_media_assets_on_user_id_and_created_at"
+  end
+
+  create_table "media_file_cleanups", force: :cascade do |t|
+    t.bigint "media_asset_id", null: false
+    t.string "upload_key", null: false
+    t.string "variant_keys", default: [], null: false, array: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["media_asset_id"], name: "index_media_file_cleanups_on_media_asset_id", unique: true
   end
 
   create_table "media_safety_cases", force: :cascade do |t|

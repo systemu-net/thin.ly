@@ -30,6 +30,52 @@ RSpec.describe "Creator photo safety" do
     expect(entry).to include("class" => MediaSafetyRecoveryJob.name, "cron" => "*/2 * * * *", "queue" => "default")
   end
 
+  describe "deferred deletion" do
+    let(:upload) { creator.media_assets.create!(status: "processing", content_type: "image/jpeg", byte_size: 10) }
+
+    before { storage.write(upload.upload_key, "test bytes") }
+
+    it "leaves no cleanup work if deletion rolls back" do
+      MediaAsset.transaction(requires_new: true) do
+        upload.destroy!
+        raise ActiveRecord::Rollback
+      end
+
+      expect(MediaFileCleanup.exists?(media_asset_id: upload.id)).to be(false)
+      expect(MediaAsset.exists?(upload.id)).to be(true)
+      expect(storage.head(upload.upload_key)).to be_present
+    end
+
+    it "skips the original if a safety case opened while deletion was deferred" do
+      pending = MediaAsset.find(upload.id)
+      allow(MediaAsset).to receive(:with_processing_lock).and_return(nil)
+      upload.destroy!
+      expect(MediaFileCleanup.exists?(media_asset_id: upload.id)).to be(true)
+      incident = MediaSafetyCase.open!(pending, signal)
+      allow(MediaAsset).to receive(:with_processing_lock).and_call_original
+
+      MediaSafetyRecoveryJob.new.perform
+      expect(MediaFileCleanup.exists?(media_asset_id: upload.id)).to be(false)
+      expect(incident.reload.source_removed_at).to be_nil
+      expect(storage.head(upload.upload_key)).to be_present
+    end
+
+    it "retains the keys across a storage failure and retries after the asset is gone" do
+      key = upload.variant_key("w320")
+      storage.write(key, "variant")
+      upload.update!(variants: { "w320" => { "key" => key } })
+      allow(storage).to receive(:delete).and_raise(IOError)
+      upload.destroy!
+      expect(MediaFileCleanup.exists?(media_asset_id: upload.id)).to be(true)
+      allow(storage).to receive(:delete).and_call_original
+
+      2.times { MediaSafetyRecoveryJob.new.perform }
+      expect(storage.head(upload.upload_key)).to be_nil
+      expect(storage.head(key)).to be_nil
+      expect(MediaFileCleanup.exists?(media_asset_id: upload.id)).to be(false)
+    end
+  end
+
   it "binds the file size, type and write-once precondition in the S3 signature" do
     s3 = MediaStorage::S3.new(bucket: "test-bucket", region: "us-east-1")
     allow(s3).to receive(:client).and_return(Aws::S3::Client.new(region: "us-east-1", stub_responses: true))
@@ -62,6 +108,26 @@ RSpec.describe "Creator photo safety" do
 
     def process
       MediaProcessJob.new.perform(asset.id)
+    end
+
+    it "writes no variants when deletion wins during processing" do
+      allow(ChildSafety).to receive(:check) do
+        MediaAsset.find(asset.id).destroy!
+        :clear
+      end
+      expect(storage).not_to receive(:upload)
+      process
+      expect(MediaAsset.exists?(asset.id)).to be(false)
+    end
+
+    it "places newly processed photos using the latest audience" do
+      allow(ChildSafety).to receive(:check) do
+        MediaAsset.find(asset.id).move_to!("private")
+        :clear
+      end
+      process
+      expect(asset.reload).to be_ready
+      expect(asset.variants.values.pluck("key")).to all(start_with("media/private/"))
     end
 
     it "cannot publish from a queued job during a pause or check outage" do

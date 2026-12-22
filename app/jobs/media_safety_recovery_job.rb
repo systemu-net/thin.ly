@@ -1,5 +1,4 @@
-# Repairs interrupted alerts and evidence writes, including after a worker
-# restart. Only durable case IDs are retried, never a new provider check.
+# Resume safety cases and deferred file deletions without a new provider check.
 class MediaSafetyRecoveryJob
   include Sidekiq::Job
 
@@ -7,5 +6,6 @@ class MediaSafetyRecoveryJob
 
   def perform
     MediaSafetyCase.overdue.find_each { |incident| MediaProcessJob.perform_later(incident.media_asset_id) }
+    MediaFileCleanup.find_each(&:attempt)
   end
 end

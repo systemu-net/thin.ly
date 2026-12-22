@@ -224,9 +224,14 @@ class Post < ApplicationRecord
   end
 
   def content_ready
-    if persisted? && Report.exists?(subject: self, status: "actioned")
-      errors.add(:base, "This post was removed by thin.ly and cannot be republished.")
-      return
+    if persisted?
+      # Serialize with admin takedowns until save commits. Lock a separate
+      # projection: reloading self here would discard the pending transition.
+      self.class.lock.select(:id).find(id)
+      if Report.uncached { Report.exists?(subject: self, status: "actioned") }
+        errors.add(:base, "This post was removed by thin.ly and cannot be republished.")
+        return
+      end
     end
 
     problem = content_problem

@@ -24,13 +24,7 @@ module Api
           review = { "reviewed_by" => current_user.id, "reviewed_at" => Time.current.iso8601 }
           case params[:decision].to_s
           when "allow"
-            photo.with_lock do
-              return head :conflict unless photo.held?
-
-              photo.status = "ready"
-              photo.move_to!(photo.visibility)
-              photo.update!(moderation: photo.moderation.merge(review, "decision" => "allowed"))
-            end
+            return head :conflict unless photo.approve_held!(review)
           when "remove"
             photo.with_lock do
               return head :conflict unless photo.held?

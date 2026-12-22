@@ -68,14 +68,16 @@ class MediaAsset < ApplicationRecord
   # Serialize duplicate Sidekiq deliveries without an open DB transaction
   # around image processing or provider calls.
   def self.with_processing_lock(id)
-    connection_pool.with_connection do |db|
-      key = db.quote("media_process:#{id}")
-      next unless db.select_value("SELECT pg_try_advisory_lock(hashtext(#{key}))")
+    uncached do
+      connection_pool.with_connection do |db|
+        key = db.quote("media_process:#{id}")
+        next unless db.select_value("SELECT pg_try_advisory_lock(hashtext(#{key}))")
 
-      begin
-        yield
-      ensure
-        db.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
+        begin
+          yield
+        ensure
+          db.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
+        end
       end
     end
   end
@@ -92,7 +94,7 @@ class MediaAsset < ApplicationRecord
   validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_IMAGE_BYTES }, on: :create
 
   before_validation :assign_token, on: :create
-  after_destroy_commit :delete_files
+  before_destroy :record_file_cleanup
 
   scope :stale_uploads, ->(before = 1.day.ago) { where(status: %w[uploading failed]).where("created_at < ?", before) }
   # Photos a creator added in the composer but never posted. A page's cover
@@ -140,6 +142,41 @@ class MediaAsset < ApplicationRecord
   # where they'd otherwise stay cached for a year.
   def move_to!(target)
     raise ArgumentError, "Unknown visibility: #{target}" unless VISIBILITIES.include?(target)
+
+    # Approval may have replaced all the keys since the composer loaded us.
+    with_lock { place_variants!(target) }
+  end
+
+  def approve_held!(review)
+    with_lock do
+      next false unless held?
+
+      update!(status: "ready", moderation: moderation.merge(review, "decision" => "allowed"))
+      place_variants!(visibility)
+    end
+  end
+
+  def api_json
+    {
+      id: id,
+      status: status,
+      visibility: visibility,
+      width: width,
+      height: height,
+      dominant_color: ready? ? dominant_color : nil,
+      placeholder: ready? ? placeholder : nil,
+      alt_text: alt_text,
+      focal_x: focal_x,
+      focal_y: focal_y,
+      error: error,
+      urls: ready? ? variants.keys.index_with { |name| url(name) } : {},
+      srcset: ready? ? srcset : nil
+    }
+  end
+
+  private
+
+  def place_variants!(target)
     # While held, only change the intended destination, never the keys.
     if held?
       update!(visibility: target) if visibility != target
@@ -165,37 +202,15 @@ class MediaAsset < ApplicationRecord
     self
   end
 
-  def api_json
-    {
-      id: id,
-      status: status,
-      visibility: visibility,
-      width: width,
-      height: height,
-      dominant_color: ready? ? dominant_color : nil,
-      placeholder: ready? ? placeholder : nil,
-      alt_text: alt_text,
-      focal_x: focal_x,
-      focal_y: focal_y,
-      error: error,
-      urls: ready? ? variants.keys.index_with { |name| url(name) } : {},
-      srcset: ready? ? srcset : nil
-    }
-  end
-
-  private
-
   def assign_token
     self.token ||= SecureRandom.base36(TOKEN_LENGTH)
   end
 
-  def delete_files
-    keys = variants.values.filter_map { |variant| variant["key"] }
-    MediaStorage.backend.delete(*keys) if keys.any?
-    MediaAsset.with_processing_lock(id) do
-      MediaStorage.backend.delete(upload_key) unless MediaSafetyCase.exists?(media_asset_id: id)
-    end
-  rescue StandardError => e
-    Rails.logger.warn("[media #{id}] files not deleted: #{e.class}: #{e.message}")
+  def record_file_cleanup
+    current = self.class.lock.select(:id, :token, :variants).find_by(id: id)
+    return unless current
+
+    MediaFileCleanup.create!(media_asset_id: id, upload_key: current.upload_key,
+      variant_keys: current.variants.values.filter_map { |variant| variant["key"] })
   end
 end
