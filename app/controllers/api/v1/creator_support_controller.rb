@@ -16,7 +16,7 @@ module Api
 
       PAGE_FIELDS = %i[
         enabled unit_name unit_emoji unit_price_cents currency allow_custom_amount
-        headline thank_you_message goal_title goal_amount_cents show_supporters
+        headline support_message thank_you_message goal_title goal_amount_cents show_supporters
       ].freeze
 
       def show

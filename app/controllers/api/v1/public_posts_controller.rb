@@ -24,7 +24,10 @@ module Api
       SHARE_IMAGES_PER_MINUTE = 30
 
       def index
-        render json: PublicPosts.page(@profile, cursor: params[:cursor], access: access)
+        exclusives = params[:audience] == "members"
+        return head :not_found if exclusives && !@profile.members_enabled?
+
+        render json: PublicPosts.page(@profile, cursor: params[:cursor], access: access, exclusives: exclusives)
       end
 
       # Phase 4: with what this visitor has done (liked, saved, following) and

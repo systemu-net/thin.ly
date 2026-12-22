@@ -1,0 +1,6 @@
+<h1>Your download is ready</h1>
+<p>Order #<%= @order.id %> from @<%= @order.profile.handle %></p>
+<p style="overflow-wrap:anywhere"><strong><%= @order.title %></strong><br><%= @amount %> <%= @order.currency %></p>
+<p style="margin:24px 0"><a class="button" href="<%= @url %>">Download your file</a></p>
+<p>This private link works for 48 hours. Anyone with it can download your file, so please keep it private.</p>
+<p><a href="<%= @recovery_url %>">Request a fresh link</a> with your order number and checkout email.</p>

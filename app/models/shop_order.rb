@@ -1,0 +1,130 @@
+class ShopOrder < ApplicationRecord
+  GUEST_LINK_LIFETIME = 48.hours
+  GUEST_LINK_PURPOSE = :shop_guest_download
+  belongs_to :shop_listing
+  belongs_to :buyer, class_name: "User", optional: true, inverse_of: :purchases
+  belongs_to :click, optional: true
+  has_one :profile, through: :shop_listing
+  scope :settled, -> { where.not(paid_at: nil) }
+  scope :guest_downloads, -> { where(kind: "download", buyer_id: nil).where.not(guest_key: nil) }
+  scope :redeemable, -> { guest_downloads.settled.where(status: "delivered").where.not(guest_email: nil).where.not(file_key: nil) }
+  after_update_commit :schedule_attribution, if: :saved_change_to_paid_at?
+
+  validates :brief, presence: true, length: { maximum: 2000 }, if: :commission?
+  validates :status, inclusion: { in: %w[pending failed paid in_progress delivered refunded] }
+
+  def commission? = kind == "commission"
+  def downloadable? = status == "delivered" && file_key.present?
+
+  def details(sales: false)
+    row = {
+      id: id, listing_id: shop_listing_id, handle: profile.handle, title: title, description: description, kind: kind,
+      status: status, amount_cents: amount_cents, refunded_cents: refunded_cents, currency: currency, paid_at: paid_at,
+      brief: brief, due_at: paid_at && delivery_days && paid_at + delivery_days.days, delivered_at: delivered_at,
+      filename: downloadable? ? filename : nil
+    }
+    row[:source] = { label: source_label, qr: source_qr } if sales && source_label.present?
+    row
+  end
+
+  # Only trust the recorded click, never a channel or amount sent by a buyer.
+  def resolve_source
+    return unless click_uid.present? && !click_id
+
+    arrival = Click.includes(link: :campaign_channel).find_by(uid: click_uid)
+    return unless arrival
+
+    self.click_uid = nil
+    link = arrival.link
+    return unless arrival.is_bot == false && link.user_id == shop_listing.profile.user_id
+    return if link.shop_listing_id && link.shop_listing_id != shop_listing_id
+
+    self.click = arrival
+    self.source_link_id = link.id
+    self.source_label = link.shop_channel || link.campaign_channel&.name || link.title.presence || link.lookup_code
+    self.source_qr = arrival.qr_scan?
+  end
+
+  def reconcile_source!
+    with_lock do
+      return unless paid_at && click_uid && !click_id && status != "refunded"
+
+      resolve_source
+      save! if changed?
+      record_conversion if click_id
+    end
+  end
+
+  # The return page and Connect webhook can arrive in either order.
+  def settle!(session)
+    with_lock do
+      return unless status == "pending" && session.id.present? && session.id == stripe_checkout_session_id
+      return update!(status: "failed") if session.status == "expired"
+      return unless session.status == "complete" && session.payment_status == "paid"
+      return unless session.amount_total == amount_cents && session.currency.to_s.upcase == currency && session.payment_intent.present?
+
+      now = Time.current
+      if guest_key?
+        # Delivery always goes to the checkout address, never a client parameter.
+        email = StripeFields.value(session, :customer_details, :email).presence || StripeFields.value(session, :customer_email)
+        self.guest_email = email.to_s.strip
+        unless guest_email.length <= 254 && guest_email.match?(URI::MailTo::EMAIL_REGEXP)
+          raise SupportPayments::Unavailable, "Missing guest delivery address for order #{id}"
+        end
+      end
+      resolve_source
+      update!(stripe_payment_intent_id: session.payment_intent, paid_at: now,
+              status: commission? ? "paid" : "delivered", delivered_at: commission? ? nil : now)
+      record_conversion
+      ShopMailer.with(order_id: id).sale.deliver_later
+      ShopMailer.with(order_id: id).receipt.deliver_later if buyer_id || guest_key?
+    end
+  end
+
+  def refund!(amount)
+    with_lock do
+      return unless paid_at && amount > refunded_cents && amount <= amount_cents
+
+      update!(refunded_cents: amount, status: amount == amount_cents ? "refunded" : status)
+      rows = Conversion.where(source: "shop", external_id: "shop-#{id}")
+      amount == amount_cents ? rows.delete_all : rows.update_all(value_cents: amount_cents - amount, updated_at: Time.current)
+    end
+  end
+
+  def fulfill!(action, file)
+    with_lock do
+      raise ShopFile::Invalid, "This commission is no longer open." unless commission? && %w[paid in_progress].include?(status)
+
+      case action
+      when "start"
+        update!(status: "in_progress")
+      when "deliver"
+        assign_attributes(status: "delivered", delivered_at: Time.current)
+        ShopFile.attach!(self, file)
+        ShopMailer.with(order_id: id).delivery.deliver_later if buyer_id
+      else
+        raise ShopFile::Invalid, "Choose Start or Deliver."
+      end
+    end
+  end
+
+  private
+
+  def schedule_attribution
+    ShopAttributionJob.perform_in(20, id) if paid_at && click_uid && !click_id
+  rescue StandardError => e
+    Rails.logger.error("[Shop order #{id}] attribution retry not queued: #{e.class}")
+  end
+
+  def record_conversion
+    return unless click && click.link&.user_id == profile.user_id
+
+    # Isolate analytics errors from payment settlement, including database errors.
+    Conversion.transaction(requires_new: true) do
+      Conversion.record_for_click!(click, event_name: commission? ? "commission" : "download_sale",
+        value_cents: amount_cents - refunded_cents, currency: currency, external_id: "shop-#{id}", source: "shop", occurred_at: paid_at)
+    end
+  rescue StandardError => e
+    Rails.logger.error("[Shop order #{id}] conversion not recorded: #{e.class}")
+  end
+end

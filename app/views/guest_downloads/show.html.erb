@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Your download | thin.ly</title>
+  <style nonce="<%= @nonce %>">
+    * { box-sizing: border-box; }
+    body { margin: 0; display: grid; place-items: center; min-height: 100svh; padding: 28px 20px; background: #f6f6f3; color: #19191c; font: 16px/1.5 system-ui, sans-serif; }
+    main { width: min(100%, 392px); min-width: 0; }
+    .wordmark { display: block; font-size: 24px; font-weight: 850; margin-bottom: 36px; }
+    .wordmark span { color: #7446df; }
+    h1 { font-size: 28px; line-height: 1.2; margin: 0 0 12px; }
+    p { color: #56565f; margin: 0 0 20px; }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 14px; }
+    input, button { display: block; width: 100%; padding: 12px 16px; font: 16px/1.4 system-ui, sans-serif; }
+    input { background: #fff; color: inherit; border: 1px solid #babac1; margin-top: 6px; border-radius: 8px; }
+    button { color: white; border: none; border-radius: 32px; background: #19191c; cursor: pointer; font-weight: 600; margin: 20px 0; }
+    a { font-size: 14px; color: inherit; text-underline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main>
+    <strong class="wordmark">thin<span>.ly</span></strong>
+    <% case local_assigns[:state] %>
+    <% when :sent %>
+      <h1>Check your inbox</h1>
+      <p>If the order and email match a guest purchase, a new link will arrive at the checkout address.</p>
+      <a href="/shop/download">Try another order</a>
+    <% when :limited, :unavailable %>
+      <h1>Download temporarily unavailable</h1>
+      <p>Please try your email link again later. You don't need to pay again.</p>
+      <a href="mailto:support@thin.ly">Contact support</a>
+    <% else %>
+      <% unless local_assigns[:state] %>
+        <section id="ready" hidden>
+          <h1>Your private download</h1>
+          <p>This link is valid for 48 hours from the time we emailed you.</p>
+          <form method="post" action="/shop/download">
+            <input type="hidden" name="token" id="token" autocomplete="off">
+            <button>Download file</button>
+          </form>
+          <a href="/shop/download">Request a fresh link</a>
+        </section>
+      <% end %>
+      <section id="recovery">
+        <h1><%= local_assigns[:state] == :invalid ? "This link is no longer valid" : "Get a new download link" %></h1>
+        <p>Enter the order number and email you used at checkout.</p>
+        <form method="post" action="/shop/download/resend">
+          <label>Order number<input name="order" inputmode="numeric" maxlength="19" value="<%= @order_number %>" required></label>
+          <label>Checkout email<input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+          <button>Email a new link</button>
+        </form>
+        <a href="mailto:support@thin.ly">Contact support</a>
+      </section>
+      <% unless local_assigns[:state] %>
+        <script nonce="<%= @nonce %>">
+          const token = new URLSearchParams(location.hash.slice(1)).get("token");
+          if (token) {
+            history.replaceState(null, "", location.pathname);
+            document.getElementById("token").value = token;
+            document.getElementById("recovery").hidden = true;
+            document.getElementById("ready").hidden = false;
+          }
+        </script>
+      <% end %>
+    <% end %>
+  </main>
+</body>
+</html>

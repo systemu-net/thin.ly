@@ -228,6 +228,21 @@ RSpec.describe "Memberships", type: :request do
       Post.find(response.parsed_body.dig("post", "id"))
     end
 
+    it "filters exclusives before pagination and keeps tier access rules on that grid" do
+      record = members_post(min_tier: tier)
+      publish_post(profile)
+      get "/api/v1/profiles/maria"
+      expect(response.parsed_body["exclusives_count"]).to eq(1)
+      path = "/api/v1/profiles/maria/posts?audience=members"
+      get path
+      expect(response.parsed_body["posts"].sole).to include("code" => record.code, "locked" => true)
+      expect(response.body).not_to include("media/private")
+      create_membership(profile, member: fan, tier: tier)
+      get path, headers: auth_headers(fan)
+      expect(response.parsed_body["posts"].sole).to include("code" => record.code, "locked" => false)
+      expect(response.body).to include("?sig=")
+    end
+
     it "moves the photos to private keys and deletes the public copies" do
       record = members_post
       photo = record.photos.first

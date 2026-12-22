@@ -85,6 +85,7 @@ module Api
           # A click id lets the destination report a conversion back against
           # this exact click (see TrackingController / ConversionsController).
           click_uid = human && @link.tracks_conversions? ? SecureRandom.urlsafe_base64(12) : nil
+          response.set_header("Cache-Control", "private, no-store") if click_uid
           destination = TrackedUrl.with_click_id(destination, click_uid)
 
           Rails.logger.debug("Redirecting to: #{destination}")
@@ -154,6 +155,10 @@ module Api
       def destroy
         if current_user.id != @link.user_id
           render json: { error: "Unauthorized" }, status: :unauthorized
+        end
+
+        if @link.shop_listing_id?
+          return render json: { error: "Shop links are permanent. Pause the link or unpublish the listing instead." }, status: :unprocessable_content
         end
 
         if @link.destroy

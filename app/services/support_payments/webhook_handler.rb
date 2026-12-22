@@ -20,10 +20,13 @@ module SupportPayments
 
       case @event.type
       when "checkout.session.completed", "checkout.session.async_payment_succeeded"
+        shop_order&.settle!(@object)
         support_for_session&.mark_paid!(@object)
       when "checkout.session.expired", "checkout.session.async_payment_failed"
+        ShopOrder.where(id: shop_order.id, status: "pending").update_all(status: "failed", updated_at: Time.current) if shop_order
         support_for_session&.mark_failed!
       when "charge.refunded"
+        refund_shop_order
         support_for_charge&.apply_refund!(@object)
       when "account.updated"
         CreatorAccount.find_by(stripe_account_id: @object.id)&.sync_from!(@object)
@@ -31,6 +34,41 @@ module SupportPayments
     end
 
     private
+
+    def shop_order
+      return unless StripeFields.value(@object, :metadata, :kind) == "shop" && @object.id.present?
+
+      @shop_order ||= ShopOrder.find_by(stripe_checkout_session_id: @object.id, stripe_account_id: StripeFields.value(@event, :account))
+    end
+
+    def refund_shop_order
+      intent = @object.payment_intent
+      return if intent.blank?
+
+      scope = ShopOrder.where(stripe_account_id: StripeFields.value(@event, :account))
+      order = scope.find_by(stripe_payment_intent_id: intent)
+      # A full refund can arrive before checkout completion. Verify the
+      # intent against the stored session before trusting a metadata hint.
+      if !order && StripeFields.value(@object, :metadata, :kind) == "shop"
+        candidate = scope.find_by(id: StripeFields.value(@object, :metadata, :order_id))
+        if candidate&.stripe_payment_intent_id == intent
+          # Confirmation can have committed between the two lookups.
+          order = candidate
+        elsif candidate&.status == "pending" && candidate.stripe_checkout_session_id.present?
+          # Leave the event unclaimed until we can verify the payment.
+          raise SupportPayments::Unavailable, "Cannot verify a pending refund" unless SupportPayments.enabled?
+
+          session = Stripe::Checkout::Session.retrieve(candidate.stripe_checkout_session_id, { stripe_account: candidate.stripe_account_id })
+          return unless session.payment_intent == intent
+
+          candidate.settle!(session)
+          raise SupportPayments::Unavailable, "Payment is still pending" if candidate.status == "pending"
+
+          order = candidate
+        end
+      end
+      order&.refund!(@object.amount_refunded)
+    end
 
     # Only thin.ly Support sessions, only the row whose stored session id is
     # this one, and only when the event came from that creator's own account.

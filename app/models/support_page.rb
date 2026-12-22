@@ -12,6 +12,7 @@
 #  headline                  :string
 #  show_supporters           :boolean          default(TRUE), not null
 #  suggested_quantities      :jsonb            not null
+#  support_message           :text
 #  thank_you_message         :text
 #  unit_emoji                :string           default("☕"), not null
 #  unit_name                 :string           default("coffee"), not null
@@ -51,6 +52,7 @@ class SupportPage < ApplicationRecord
   validates :unit_price_cents, numericality: { only_integer: true, in: UNIT_PRICE_RANGE }
   validates :currency, inclusion: { in: LinkCampaign::CURRENCIES }
   validates :headline, length: { maximum: 80 }
+  validates :support_message, length: { maximum: 240 }
   validates :thank_you_message, length: { maximum: 500 }
   validates :goal_title, length: { maximum: 80 }
   validates :goal_amount_cents, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: 100_000_000 }, allow_nil: true
@@ -77,6 +79,7 @@ class SupportPage < ApplicationRecord
     self.unit_emoji = unit_emoji.to_s.strip
     self.currency = currency.to_s.upcase
     self.headline = headline.to_s.squish.presence
+    self.support_message = support_message.to_s.strip.presence
     self.thank_you_message = thank_you_message.to_s.strip.presence
     self.goal_title = goal_title.to_s.squish.presence
     self.goal_amount_cents = nil if goal_amount_cents.to_i.zero?

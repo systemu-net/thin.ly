@@ -175,6 +175,29 @@ RSpec.describe "thin.ly Support API", type: :request do
         expect(profile.reload.support_page.goal_started_at).to be_within(5.seconds).of(Time.current)
       end
 
+      it "lets creators draft a funding message, publish it with the card and clear it without restarting the goal" do
+        page = make_creator_ready(user, enabled: false, goal_amount_cents: 50_000)
+        started = page.reload.goal_started_at
+        message = "Your tips cover studio time.\nNext up: a live acoustic set."
+        patch "/api/v1/support", headers: headers, as: :json,
+              params: { page: { support_message: "  #{message}  ", thank_you_message: "Private thanks" } }
+        expect(json.dig("page", "support_message")).to eq(message)
+        get "/api/v1/profiles/alexrivera"
+        expect(json["support"]).to be_nil
+
+        patch "/api/v1/support", headers: headers, as: :json, params: { page: { enabled: true } }
+        get "/api/v1/profiles/alexrivera"
+        expect(json.dig("support", "support_message")).to eq(message)
+        expect(json["support"]).not_to have_key("thank_you_message")
+
+        patch "/api/v1/support", headers: headers, as: :json, params: { page: { support_message: "x" * 241 } }
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(page.reload.support_message).to eq(message)
+        patch "/api/v1/support", headers: headers, as: :json, params: { page: { support_message: "  " } }
+        expect(json.dig("page", "support_message")).to be_nil
+        expect(page.reload.goal_started_at).to eq(started)
+      end
+
       it "explains a setting it will not accept" do
         patch "/api/v1/support", params: { page: { unit_price_cents: 50 } }, headers: headers, as: :json
 
@@ -347,7 +370,7 @@ RSpec.describe "thin.ly Support API", type: :request do
         "unit_name" => "pizza", "unit_emoji" => "🍕", "unit_price_cents" => 800, "currency" => "USD",
         "suggested_quantities" => [ 1, 2, 4 ], "allow_custom_amount" => false,
         "min_amount_cents" => 100, "max_amount_cents" => 200_000, "headline" => "Feed the podcast",
-        "goal" => nil, "supporters_count" => 0, "recent" => [], "recent_total" => 0
+        "support_message" => nil, "goal" => nil, "supporters_count" => 0, "recent" => [], "recent_total" => 0
       )
     end
 

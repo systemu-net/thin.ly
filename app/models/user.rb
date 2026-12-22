@@ -70,6 +70,7 @@ class User < ApplicationRecord
   # page's supports) with it; these two cover the rows that hang off the user.
   has_one :creator_account, dependent: :destroy
   has_many :supports, dependent: :delete_all
+  has_many :purchases, class_name: "ShopOrder", foreign_key: :buyer_id, inverse_of: :buyer, dependent: :nullify
 
   # Creator pages, phase 1 (CREATOR_PAGES.md). What this person gave other
   # creators while signed in; the rows stay with the creator who received them.

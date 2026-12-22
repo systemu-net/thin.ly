@@ -126,6 +126,13 @@ RSpec.describe "Home's setup steps", type: :request do
       expect(steps["share"]).to be(true)
     end
 
+    it "keeps the profile QR separate from newer shop links" do
+      home = page_link
+      profile.shop_listings.create!(kind: "commission", title: "Portrait", description: "Ink", amount_cents: 5000,
+                                     currency: "USD", delivery_days: 5)
+      expect(setup.dig("share", "link")).to eq(home.lookup_code)
+    end
+
     it "offers a working link for the QR code: one that has a QR code first, never a paused one" do
       older = page_link
       newer = page_link

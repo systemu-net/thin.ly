@@ -27,11 +27,13 @@ module PublicPosts
 
   # `access` (PostAccess) decides which members-only tiles open for this
   # visitor; without it they're all locked.
-  def page(profile, cursor: nil, limit: PAGE_SIZE, access: nil)
+  def page(profile, cursor: nil, limit: PAGE_SIZE, access: nil, exclusives: false)
     after = decode(cursor)
+    posts = scope(profile)
+    posts = posts.where(audience: "members") if exclusives
     # :min_tier: a member's tiles are checked against each post's tier.
-    pinned = after ? [] : scope(profile).where.not(pinned_at: nil).order(pinned_at: :desc).includes(:photos, :min_tier).limit(Post::MAX_PINNED).to_a
-    stream = scope(profile).where(pinned_at: nil).newest_first.includes(:photos, :min_tier)
+    pinned = after ? [] : posts.where.not(pinned_at: nil).order(pinned_at: :desc).includes(:photos, :min_tier).limit(Post::MAX_PINNED).to_a
+    stream = posts.where(pinned_at: nil).newest_first.includes(:photos, :min_tier)
     stream = stream.where("(posts.published_at, posts.id) < (?, ?)", after[0], after[1]) if after
     rows = stream.limit(limit + 1).to_a
     more = rows.size > limit
