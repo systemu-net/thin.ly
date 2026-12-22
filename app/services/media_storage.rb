@@ -23,9 +23,13 @@ module MediaStorage
 
   def local? = backend.is_a?(Local)
 
-  # Photos can be taken: a real bucket in production, anything elsewhere.
+  # Storage availability for existing files and the shop.
   def configured?
     !Rails.env.production? || ENV["MEDIA_BUCKET"].present?
+  end
+
+  def photo_uploads_enabled?
+    configured? && (!Rails.env.production? || (ENV["MEDIA_UPLOADS_ENABLED"] == "true" && ChildSafety.blockers.empty?))
   end
 
   def build
@@ -72,9 +76,13 @@ module MediaStorage
       end
     end
 
-    def upload_target(key, content_type:)
-      url = presigner.presigned_url(:put_object, bucket: bucket, key: key, content_type: content_type, expires_in: PRESIGN_SECONDS)
-      { url: url, method: "PUT", headers: { "Content-Type" => content_type } }
+    def upload_target(key, content_type:, byte_size:)
+      # A browser supplies Content-Length itself. Bind it and the write-once
+      # condition into the signature, including for a replay of this URL.
+      url = presigner.presigned_url(:put_object, bucket: bucket, key: key, content_type: content_type,
+        content_length: byte_size, if_none_match: "*", whitelist_headers: %w[content-length if-none-match],
+        expires_in: PRESIGN_SECONDS)
+      { url: url, method: "PUT", headers: { "Content-Type" => content_type, "If-None-Match" => "*" } }
     end
 
     def head(key)
@@ -96,7 +104,8 @@ module MediaStorage
 
     def delete(*keys)
       keys.compact.uniq.each_slice(1000) do |slice|
-        client.delete_objects(bucket: bucket, delete: { objects: slice.map { |key| { key: key } }, quiet: true })
+        result = client.delete_objects(bucket: bucket, delete: { objects: slice.map { |key| { key: key } }, quiet: true })
+        raise IOError, "Media deletion incomplete" if result.errors.any?
       end
     end
 
@@ -147,7 +156,7 @@ module MediaStorage
       @root = Pathname(root)
     end
 
-    def upload_target(key, content_type:)
+    def upload_target(key, content_type:, byte_size:)
       token = verifier.generate({ "key" => key, "content_type" => content_type }, expires_in: 15.minutes, purpose: :media_upload)
       { url: "/api/v1/media/uploads/#{token}", method: "PUT", headers: { "Content-Type" => content_type } }
     end

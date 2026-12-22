@@ -61,9 +61,61 @@ RSpec.describe "Reports and blocks", type: :request do
     end
   end
 
+  describe "reporting a post" do
+    let(:profile) { make_poster(creator) }
+    let(:item) { publish_post(profile, caption: "Text", photos: 0) }
+
+    def flag(post, viewer: nil)
+      post "/api/v1/reports", params: { handle: "maria", post_code: post.code, reason: "spam" },
+        headers: viewer ? auth_headers(viewer) : {}, as: :json
+    end
+
+    it "accepts a guest report and enforces an admin removal across restore attempts" do
+      flag(item)
+      expect(response).to have_http_status(:created)
+      report = Report.sole
+      expect(report.subject).to eq(item)
+      patch "/api/v1/admin/reports/#{report.id}", params: { status: "actioned" }, headers: auth_headers(create(:user, role: "admin")), as: :json
+      expect(response).to have_http_status(:ok)
+      expect(item.reload).to be_archived
+      expect { item.restore! }.to raise_error(ActiveRecord::RecordInvalid)
+      expect(item.reload).to be_archived
+    end
+
+    it "does not expose nonpublic posts, or accept a report about your own" do
+      flag(item, viewer: creator)
+      expect(response).to have_http_status(:unprocessable_content)
+      flag(publish_post(profile, audience: "members"))
+      expect(response).to have_http_status(:not_found)
+      item.archive!
+      flag(item)
+      expect(response).to have_http_status(:not_found)
+      expect(Report.count).to eq(0)
+    end
+  end
+
   describe "the admin queue" do
     let(:admin) { create(:user, role: "admin") }
     let!(:report) { Report.create!(subject: creator.profile, reason: "scam") }
+
+    it "confines child-safety details and actions to named admins and sends only a reference" do
+      responder = create(:user, role: "admin")
+      stub_const("ENV", ENV.to_h.merge("CHILD_SAFETY_EMAIL" => "pager@example.org", "CHILD_SAFETY_ADMIN_IDS" => responder.id.to_s))
+      sensitive = Report.create!(subject: creator.profile, reason: "child_safety", details: "Sensitive text")
+      alert = ActionMailer::Base.deliveries.last
+      expect(alert.to).to eq([ "pager@example.org" ])
+      expect(alert.subject).to include("report ##{sensitive.id}")
+      expect(alert.encoded).not_to include("Sensitive text", "maria")
+
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body["open"]).to eq(1)
+      expect(response.parsed_body["reports"].sole["open_reports_on_subject"]).to eq(1)
+      patch "/api/v1/admin/reports/#{sensitive.id}", params: { status: "dismissed" }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:not_found)
+      expect(sensitive.reload.status).to eq("open")
+      get "/api/v1/admin/reports", headers: auth_headers(responder)
+      expect(response.parsed_body["reports"].pluck("details")).to include("Sensitive text")
+    end
 
     it "is invisible to everyone but admins" do
       get "/api/v1/admin/reports", headers: auth_headers(create(:user))

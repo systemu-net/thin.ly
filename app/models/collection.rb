@@ -41,11 +41,11 @@ class Collection < ApplicationRecord
     posts.merge(Post.published).reorder("collection_posts.position ASC, collection_posts.id ASC")
   end
 
-  # The chosen cover, or the first photo of the first post visitors can see.
+  # Text posts can lead a highlight without displacing its first available photo.
   def cover
     return cover_media_asset if cover_media_asset&.ready?
 
-    visible_posts.includes(:photos).first&.photos&.first
+    visible_posts.where("posts.photos_count > 0").includes(:photos).first&.photos&.first
   end
 
   # Replaces the posts, in this order. Ids that aren't this creator's are

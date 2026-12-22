@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000004) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -478,6 +478,30 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000004) do
     t.index ["user_id", "created_at"], name: "index_media_assets_on_user_id_and_created_at"
   end
 
+  create_table "media_file_cleanups", force: :cascade do |t|
+    t.bigint "media_asset_id", null: false
+    t.string "upload_key", null: false
+    t.string "variant_keys", default: [], null: false, array: true
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["media_asset_id"], name: "index_media_file_cleanups_on_media_asset_id", unique: true
+  end
+
+  create_table "media_safety_cases", force: :cascade do |t|
+    t.bigint "media_asset_id", null: false
+    t.bigint "user_id", null: false
+    t.string "upload_key", null: false
+    t.string "signal", null: false
+    t.string "provider_reference", null: false
+    t.datetime "uploaded_at"
+    t.datetime "preserved_at"
+    t.datetime "alerted_at"
+    t.datetime "source_removed_at"
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["media_asset_id"], name: "index_media_safety_cases_on_media_asset_id", unique: true
+  end
+
   create_table "membership_payments", force: :cascade do |t|
     t.bigint "membership_id"
     t.string "stripe_invoice_id", null: false
@@ -831,7 +855,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000004) do
     t.boolean "source_qr", default: false, null: false
     t.uuid "guest_key"
     t.string "guest_email"
-    t.index ["buyer_id", "shop_listing_id"], name: "one_active_download_per_buyer", unique: true, where: "(((kind)::text = 'download'::text) AND ((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('delivered'::character varying)::text])))"
+    t.index ["buyer_id", "shop_listing_id"], name: "one_active_download_per_buyer", unique: true, where: "(((kind)::text = 'download'::text) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'delivered'::character varying])::text[])))"
     t.index ["buyer_id"], name: "index_shop_orders_on_buyer_id"
     t.index ["file_key"], name: "index_shop_orders_on_file_key", where: "(file_key IS NOT NULL)"
     t.index ["shop_listing_id", "guest_key"], name: "one_active_guest_checkout", unique: true, where: "((guest_key IS NOT NULL) AND ((status)::text = ANY ((ARRAY['pending'::character varying, 'delivered'::character varying])::text[])))"
@@ -1044,9 +1068,9 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000004) do
     t.datetime "activity_email_due_at"
     t.datetime "activity_emailed_at"
     t.datetime "avatar_uploaded_at"
-    t.datetime "email_verified_at"
     t.string "levelcode_stripe_id"
     t.string "signup_product", default: "thinly", null: false
+    t.datetime "email_verified_at"
     t.index ["email"], name: "index_users_on_email", unique: true
     t.index ["jti"], name: "index_users_on_jti", unique: true
     t.index ["last_seen_at"], name: "index_users_on_last_seen_at"

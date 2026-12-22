@@ -1,6 +1,6 @@
 # thin.ly as a Model Context Protocol server: the tools an AI agent needs to
 # create tracked links, plan and launch a campaign, read back what the money
-# bought, and make and schedule photo posts on the creator's page.
+# bought, and make and schedule posts on the creator's page.
 #
 # Transport-agnostic on purpose. McpController feeds it one decoded JSON-RPC
 # message at a time over Streamable HTTP; a spec can drive it with plain
@@ -21,8 +21,8 @@ class McpServer
     the recommended next action. Use shorten_url for a single tracked link. Money is always given in
     major units (dollars, not cents). thin.ly never spends money or touches ad accounts: the user
     publishes ads themselves using the tracked links. On the creator's own page, create_post makes a
-    photo post from links to its photos (at least one photo and a caption; there are no text-only
-    posts) and can schedule it; get_calendar and list_posts show what went out and what's coming,
+    text-only post or a caption with optional photo links and can schedule it;
+    get_calendar and list_posts show what went out and what's coming,
     and reschedule_post and unschedule_post move a post that hasn't gone out yet.
   TEXT
 
@@ -223,22 +223,22 @@ class McpServer
     },
     {
       name: "create_post",
-      title: "Create a photo post",
-      description: "Make a post on the creator's thin.ly page from links to its photos. Posts are photo posts: at least one photo and a caption; there are no text-only posts. " \
+      title: "Create a post",
+      description: "Make a post on the creator's thin.ly page. Provide a caption alone for a text-only post or include photo_urls. " \
                    "Each photo must be a JPEG, PNG, WebP or HEIC of up to 25 MB at a public https link; thin.ly downloads it, prepares it and checks it. " \
                    "With scheduled_at the post is scheduled to go out then; without it, it's saved as a draft. If the photos are still being prepared after about " \
                    "#{PostFromLinks::READY_WAIT} seconds, a post with a time is saved as a draft that schedules itself as soon as they're ready. The reply says which happened.",
       inputSchema: {
         type: "object",
         properties: {
-          photo_urls: { type: "array", items: { type: "string" }, minItems: 1, maxItems: Post::MAX_PHOTOS,
+          photo_urls: { type: "array", items: { type: "string" }, maxItems: Post::MAX_PHOTOS,
                         description: "https links to the photos, in the order they should appear (up to #{Post::MAX_PHOTOS})." },
           caption: { type: "string", maxLength: Post::CAPTION_LIMIT, description: "The caption, up to 2,200 characters. #tags in it become the post's tags." },
           alt_texts: { type: "array", items: { type: "string" }, maxItems: Post::MAX_PHOTOS,
                        description: "Alt text for each photo, in the same order: what it shows, for people who can't see it." },
           scheduled_at: { type: "string", description: "When it goes out: #{POST_TIME}. Omit to save a draft." }
         },
-        required: %w[photo_urls caption]
+        required: %w[caption]
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
       writes: true
@@ -630,7 +630,7 @@ class McpServer
         "once the review allows it. If that time comes first, it stays in drafts and the creator gets a notice."
       else
         if at # a photo failed, or the plan's cap filled up, in the moment between saving and scheduling
-          "Saved as a draft, but it couldn't be scheduled. #{post.photo_problem || 'The creator has a notice saying why.'}"
+          "Saved as a draft, but it couldn't be scheduled. #{post.content_problem || 'The creator has a notice saying why.'}"
         elsif post.photos.all?(&:ready?) then "Saved as a draft."
         else "Saved as a draft. Its photos are still being prepared."
         end
@@ -648,7 +648,7 @@ class McpServer
       post.reload
       headline =
         if outcome == :scheduled then "Scheduled for #{say_time(at, offset)}."
-        elsif post.schedule_when_ready_at.nil? then "It couldn't be scheduled, so it stays in drafts: #{post.photo_problem || 'try again in a moment.'}"
+        elsif post.schedule_when_ready_at.nil? then "It couldn't be scheduled, so it stays in drafts: #{post.content_problem || 'try again in a moment.'}"
         elsif post.photos.any?(&:held?) then "A photo is waiting for a review, so it stays a draft for now and schedules itself for #{say_time(at, offset)} once the review allows it."
         else "Its photos are still being prepared, so it stays a draft for now and schedules itself for #{say_time(at, offset)} once they're ready."
         end

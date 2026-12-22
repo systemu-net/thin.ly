@@ -2,30 +2,31 @@
 #
 # Table name: posts
 #
-#  id                     :bigint           not null, primary key
-#  ask_for_support        :boolean          default(FALSE), not null
-#  aspect                 :string           default("4:5"), not null
-#  audience               :string           default("public"), not null
-#  caption                :text
-#  code                   :string
-#  comments_count         :integer          default(0), not null
-#  comments_mode          :string           default("everyone"), not null
-#  likes_count            :integer          default(0), not null
-#  members_notified_at    :datetime
-#  photos_count           :integer          default(0), not null
-#  pinned_at              :datetime
-#  published_at           :datetime
-#  saves_count            :integer          default(0), not null
-#  schedule_when_ready_at :datetime
-#  scheduled_at           :datetime
-#  show_support_count     :boolean          default(FALSE), not null
-#  status                 :string           default("draft"), not null
-#  created_at             :datetime         not null
-#  updated_at             :datetime         not null
-#  link_id                :bigint
-#  min_tier_id            :bigint
-#  profile_id             :bigint           not null
-#  user_id                :bigint           not null
+#  id                       :bigint           not null, primary key
+#  ask_for_support          :boolean          default(FALSE), not null
+#  aspect                   :string           default("4:5"), not null
+#  audience                 :string           default("public"), not null
+#  caption                  :text
+#  code                     :string
+#  comments_count           :integer          default(0), not null
+#  comments_mode            :string           default("everyone"), not null
+#  likes_count              :integer          default(0), not null
+#  members_notified_at      :datetime
+#  members_notified_through :bigint
+#  photos_count             :integer          default(0), not null
+#  pinned_at                :datetime
+#  published_at             :datetime
+#  saves_count              :integer          default(0), not null
+#  schedule_when_ready_at   :datetime
+#  scheduled_at             :datetime
+#  show_support_count       :boolean          default(FALSE), not null
+#  status                   :string           default("draft"), not null
+#  created_at               :datetime         not null
+#  updated_at               :datetime         not null
+#  link_id                  :bigint
+#  min_tier_id              :bigint
+#  profile_id               :bigint           not null
+#  user_id                  :bigint           not null
 #
 # Indexes
 #
@@ -86,7 +87,7 @@ class Post < ApplicationRecord
   validates :caption, length: { maximum: CAPTION_LIMIT }
   validate :tier_is_the_creators, if: :min_tier_id?
   validate :scheduled_in_the_future, if: -> { status == "scheduled" && (will_save_change_to_scheduled_at? || will_save_change_to_status?) }
-  validate :photos_ready, if: -> { status.in?(%w[scheduled published]) && will_save_change_to_status? }
+  validate :content_ready, if: -> { status.in?(%w[scheduled published]) && will_save_change_to_status? }
 
   # A draft waiting for its photos (PendingSchedule) stops waiting once it's
   # scheduled or out by any other way.
@@ -191,16 +192,16 @@ class Post < ApplicationRecord
 
   def link_title
     words = caption.to_s.gsub(TAG_PATTERN, "").squish.presence
-    words ? "Post: #{words.truncate(60)}" : "Photo post by @#{profile.handle}"
+    words ? "Post: #{words.truncate(60)}" : "Post by @#{profile.handle}"
   end
 
   # ── Numbers ────────────────────────────────────────────────────────────────
 
   def supporters_count = supports.paid.count
 
-  # Why these photos can't be shown yet, or nil when they can.
-  def photo_problem(list = photos.to_a)
-    return "Add at least one photo." if list.empty?
+  # Text can stand alone, but never bypass review of an attached photo.
+  def content_problem(list = photos.to_a)
+    return "Write a post or add a photo." if list.empty? && caption.blank?
     return "A post can have up to #{MAX_PHOTOS} photos." if list.size > MAX_PHOTOS
     return "A photo is waiting for a review before it can be posted." if list.any?(&:held?)
     return "A photo couldn't be used. Remove it and try another." if list.any? { |photo| photo.status == "failed" }
@@ -222,8 +223,18 @@ class Post < ApplicationRecord
     errors.add(:scheduled_at, "must be in the future") if scheduled_at.blank? || scheduled_at <= Time.current
   end
 
-  def photos_ready
-    problem = photo_problem
+  def content_ready
+    if persisted?
+      # Serialize with admin takedowns until save commits. Lock a separate
+      # projection: reloading self here would discard the pending transition.
+      self.class.lock.select(:id).find(id)
+      if Report.uncached { Report.exists?(subject: self, status: "actioned") }
+        errors.add(:base, "This post was removed by thin.ly and cannot be republished.")
+        return
+      end
+    end
+
+    problem = content_problem
     errors.add(:base, problem) if problem
   end
 

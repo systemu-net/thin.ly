@@ -2,30 +2,31 @@
 #
 # Table name: posts
 #
-#  id                     :bigint           not null, primary key
-#  ask_for_support        :boolean          default(FALSE), not null
-#  aspect                 :string           default("4:5"), not null
-#  audience               :string           default("public"), not null
-#  caption                :text
-#  code                   :string
-#  comments_count         :integer          default(0), not null
-#  comments_mode          :string           default("everyone"), not null
-#  likes_count            :integer          default(0), not null
-#  members_notified_at    :datetime
-#  photos_count           :integer          default(0), not null
-#  pinned_at              :datetime
-#  published_at           :datetime
-#  saves_count            :integer          default(0), not null
-#  schedule_when_ready_at :datetime
-#  scheduled_at           :datetime
-#  show_support_count     :boolean          default(FALSE), not null
-#  status                 :string           default("draft"), not null
-#  created_at             :datetime         not null
-#  updated_at             :datetime         not null
-#  link_id                :bigint
-#  min_tier_id            :bigint
-#  profile_id             :bigint           not null
-#  user_id                :bigint           not null
+#  id                       :bigint           not null, primary key
+#  ask_for_support          :boolean          default(FALSE), not null
+#  aspect                   :string           default("4:5"), not null
+#  audience                 :string           default("public"), not null
+#  caption                  :text
+#  code                     :string
+#  comments_count           :integer          default(0), not null
+#  comments_mode            :string           default("everyone"), not null
+#  likes_count              :integer          default(0), not null
+#  members_notified_at      :datetime
+#  members_notified_through :bigint
+#  photos_count             :integer          default(0), not null
+#  pinned_at                :datetime
+#  published_at             :datetime
+#  saves_count              :integer          default(0), not null
+#  schedule_when_ready_at   :datetime
+#  scheduled_at             :datetime
+#  show_support_count       :boolean          default(FALSE), not null
+#  status                   :string           default("draft"), not null
+#  created_at               :datetime         not null
+#  updated_at               :datetime         not null
+#  link_id                  :bigint
+#  min_tier_id              :bigint
+#  profile_id               :bigint           not null
+#  user_id                  :bigint           not null
 #
 # Indexes
 #
@@ -85,8 +86,16 @@ RSpec.describe Post, type: :model do
       expect(post.reload.published_at).to be_within(1.second).of(first)
     end
 
-    it "won't publish without photos, or before they're ready" do
-      expect { draft(photos: 0).publish! }.to raise_error(ActiveRecord::RecordInvalid, /Add at least one photo/)
+    it "publishes text without a photo or an alt text job" do
+      post = draft(photos: 0)
+      expect(PostAltTextJob).not_to receive(:perform_later)
+      post.publish!
+      expect(post.reload).to be_published
+      expect(post.short_url).to end_with("/#{post.code}")
+    end
+
+    it "won't publish empty content or bypass photo preparation with a caption" do
+      expect { draft(photos: 0, caption: "  \n").publish! }.to raise_error(ActiveRecord::RecordInvalid, /Write a post or add a photo/)
 
       post = draft
       post.photos.first.update!(status: "processing")

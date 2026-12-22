@@ -28,6 +28,24 @@ RSpec.describe "Photo uploads", type: :request do
     put upload["url"], params: body, headers: { "CONTENT_TYPE" => content_type }
   end
 
+  it "stops new uploads, imports and completion when paused but allows reads and removal" do
+    started = start(byte_size: 15)
+    id = started.dig("media", "id")
+    allow(MediaStorage).to receive(:photo_uploads_enabled?).and_return(false)
+    expect(MediaImport).not_to receive(:addresses_for)
+    expect { start(byte_size: 15) }.not_to change(MediaAsset, :count)
+    expect(response).to have_http_status(:service_unavailable)
+    post "/api/v1/media", params: { url: "https://example.org/test.jpg" }, headers: auth_headers(user), as: :json
+    expect(response).to have_http_status(:service_unavailable)
+    expect { MediaImport.call(user: user, url: "https://example.org/test.jpg") }.to raise_error(MediaImport::Error)
+    post "/api/v1/media/#{id}/complete", headers: auth_headers(user)
+    expect(response).to have_http_status(:service_unavailable)
+    get "/api/v1/media/#{id}", headers: auth_headers(user)
+    expect(response).to have_http_status(:ok)
+    delete "/api/v1/media/#{id}", headers: auth_headers(user)
+    expect(response).to have_http_status(:no_content)
+  end
+
   it "goes from upload to ready sizes, served from the local folder" do
     started = start
     expect(response).to have_http_status(:created)

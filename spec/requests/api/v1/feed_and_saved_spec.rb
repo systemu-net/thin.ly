@@ -21,6 +21,17 @@ RSpec.describe "Feed and Saved", type: :request do
   end
 
   describe "the following feed" do
+    it "returns text posts in the feed and their previews in Saved" do
+      note = publish_post(maria, caption: "Studio update #work", photos: 0)
+      Engagement.follow!(fan, maria)
+      Engagement.save!(note, fan)
+
+      get "/api/v1/feed", headers: auth_headers(fan)
+      expect(response.parsed_body["posts"].sole).to include("caption" => note.caption, "photos" => [])
+      get "/api/v1/saved", headers: auth_headers(fan)
+      expect(response.parsed_body["posts"].sole["tile"]).to include("text_preview" => note.caption, "cover" => nil)
+    end
+
     it "shows new posts from followed creators, newest first, with this person's own state" do
       old = publish_post(maria, caption: "Older", at: 2.days.ago)
       new = publish_post(demo, caption: "Newer", at: 1.hour.ago)

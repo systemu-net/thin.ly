@@ -65,6 +65,23 @@ class MediaAsset < ApplicationRecord
     RequestThrottle.allow?("media:create:#{user.id}", limit: UPLOADS_PER_HOUR, period: 1.hour.to_i)
   end
 
+  # Serialize duplicate Sidekiq deliveries without an open DB transaction
+  # around image processing or provider calls.
+  def self.with_processing_lock(id)
+    uncached do
+      connection_pool.with_connection do |db|
+        key = db.quote("media_process:#{id}")
+        next unless db.select_value("SELECT pg_try_advisory_lock(hashtext(#{key}))")
+
+        begin
+          yield
+        ensure
+          db.select_value("SELECT pg_advisory_unlock(hashtext(#{key}))")
+        end
+      end
+    end
+  end
+
   belongs_to :user
   # The post it's in, once the creator posts it (phase 2).
   belongs_to :post, optional: true, inverse_of: :photos
@@ -77,7 +94,7 @@ class MediaAsset < ApplicationRecord
   validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_IMAGE_BYTES }, on: :create
 
   before_validation :assign_token, on: :create
-  after_destroy_commit :delete_files
+  before_destroy :record_file_cleanup
 
   scope :stale_uploads, ->(before = 1.day.ago) { where(status: %w[uploading failed]).where("created_at < ?", before) }
   # Photos a creator added in the composer but never posted. A page's cover
@@ -99,11 +116,13 @@ class MediaAsset < ApplicationRecord
   def focal_y = crop.fetch("focal_y", 0.5).to_f.clamp(0.0, 1.0)
 
   def upload_key = "media/uploads/#{token}"
-  def variant_key(name) = "media/#{visibility}/#{token}/#{name}.webp"
+  def variant_key(name, prefix: visibility) = "media/#{prefix}/#{token}/#{name}.webp"
 
   # The address of one size, or nil before it exists. Private photos get a
   # short-lived signed address.
   def url(name = "w1080", expires_in: 1.hour)
+    return unless ready?
+
     key = variants.dig(name.to_s, "key")
     return nil unless key
 
@@ -123,22 +142,18 @@ class MediaAsset < ApplicationRecord
   # where they'd otherwise stay cached for a year.
   def move_to!(target)
     raise ArgumentError, "Unknown visibility: #{target}" unless VISIBILITIES.include?(target)
-    return self if visibility == target
 
-    storage = MediaStorage.backend
-    cache = target == "private" ? MediaPipeline::CACHE_PRIVATE : MediaPipeline::CACHE_FOREVER
-    old_keys = []
-    moved = variants.to_h do |name, variant|
-      old_key = variant["key"]
-      new_key = "media/#{target}/#{token}/#{File.basename(old_key)}"
-      storage.copy(old_key, new_key, cache_control: cache)
-      old_keys << old_key
-      [ name, variant.merge("key" => new_key) ]
+    # Approval may have replaced all the keys since the composer loaded us.
+    with_lock { place_variants!(target) }
+  end
+
+  def approve_held!(review)
+    with_lock do
+      next false unless held?
+
+      update!(status: "ready", moderation: moderation.merge(review, "decision" => "allowed"))
+      place_variants!(visibility)
     end
-    update!(visibility: target, variants: moved)
-    storage.delete(*old_keys)
-    storage.invalidate(old_keys) if target == "private"
-    self
   end
 
   def api_json
@@ -148,8 +163,8 @@ class MediaAsset < ApplicationRecord
       visibility: visibility,
       width: width,
       height: height,
-      dominant_color: dominant_color,
-      placeholder: placeholder,
+      dominant_color: ready? ? dominant_color : nil,
+      placeholder: ready? ? placeholder : nil,
       alt_text: alt_text,
       focal_x: focal_x,
       focal_y: focal_y,
@@ -161,14 +176,41 @@ class MediaAsset < ApplicationRecord
 
   private
 
+  def place_variants!(target)
+    # While held, only change the intended destination, never the keys.
+    if held?
+      update!(visibility: target) if visibility != target
+      return self
+    end
+    return self if visibility == target && variants.values.all? { |v| v["key"].start_with?("media/#{target}/") }
+
+    storage = MediaStorage.backend
+    cache = target == "private" ? MediaPipeline::CACHE_PRIVATE : MediaPipeline::CACHE_FOREVER
+    old_keys = []
+    moved = variants.to_h do |name, variant|
+      old_key = variant["key"]
+      next [ name, variant ] if old_key.start_with?("media/#{target}/")
+
+      new_key = "media/#{target}/#{token}/#{File.basename(old_key)}"
+      storage.copy(old_key, new_key, cache_control: cache)
+      old_keys << old_key
+      [ name, variant.merge("key" => new_key) ]
+    end
+    update!(visibility: target, variants: moved)
+    storage.delete(*old_keys) if old_keys.any?
+    storage.invalidate(old_keys) if target == "private"
+    self
+  end
+
   def assign_token
     self.token ||= SecureRandom.base36(TOKEN_LENGTH)
   end
 
-  def delete_files
-    keys = variants.values.filter_map { |variant| variant["key"] } + [ upload_key ]
-    MediaStorage.backend.delete(*keys)
-  rescue StandardError => e
-    Rails.logger.warn("[media #{id}] files not deleted: #{e.class}: #{e.message}")
+  def record_file_cleanup
+    current = self.class.lock.select(:id, :token, :variants).find_by(id: id)
+    return unless current
+
+    MediaFileCleanup.create!(media_asset_id: id, upload_key: current.upload_key,
+      variant_keys: current.variants.values.filter_map { |variant| variant["key"] })
   end
 end

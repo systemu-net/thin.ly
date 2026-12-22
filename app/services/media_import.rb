@@ -71,7 +71,7 @@ class MediaImport
   end
 
   def call
-    raise Error, "Photos aren't switched on here yet." unless MediaStorage.configured?
+    raise Error, "Photos aren't switched on here yet." unless MediaStorage.photo_uploads_enabled?
 
     Tempfile.create([ "media-import", ".bin" ], binmode: true) do |file|
       @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + DEADLINE

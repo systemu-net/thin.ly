@@ -66,8 +66,8 @@ how to tell it worked. Written on 2026-11-28 from the code as it stands then.
 
 **Sidekiq**
 - It runs on every instance as a systemd service. The deploy hooks restart it.
-- It reads its settings only when it starts. **`eb setenv` doesn't restart it**,
-  because the repo has no `.platform/confighooks`. After every `eb setenv`,
+- It reads settings on startup. The configuration postdeploy hook restarts
+  and verifies it after `eb setenv`. On older releases without that hook,
   restart it yourself ([appendix](#appendix-commands-on-production)).
 - It loads the scheduled jobs from `config/schedule.yml` when it starts.
 
@@ -342,6 +342,61 @@ there, and a spec covers that.
 
 ### C6. AWS: storage for creator-page photos
 
+**Thinly-env, us-east-1 (2026-12-22).** The private bucket
+`thinly-creator-media-prod-e-kqxbqamttp` already exists. Do not reuse the
+avatar bucket. Block Public Access, bucket-owner-enforced ownership, SSE-S3
+and an HTTPS-only policy are in place. CORS allows `https://thin.ly` to PUT,
+GET and HEAD with `Content-Type`, `If-None-Match` and `x-amz-*`. The production app can upload,
+read signed URLs, copy and delete there. Unsigned reads are denied.
+
+For the existing S3 setup, leave **all** `MEDIA_CDN_*` variables unset.
+`MediaStorage::S3` signs both kinds of reads. The CDN steps below are for
+a future migration, not required for this path. Don't apply the combined
+settings in C8 to roll out media alone.
+
+1. The Rails storage client and moderation client use different identities.
+   The EC2 worker role needs [this one moderation permission](deploy/creator-media/rekognition-policy.json).
+   An IAM administrator should check the role's other consumers before applying it:
+
+   ```bash
+   aws iam put-role-policy --role-name aws-elasticbeanstalk-ec2-role \
+     --policy-name ThinlyCreatorMediaModerationUsEast1-e-kqxbqamttp \
+     --policy-document file://deploy/creator-media/rekognition-policy.json
+   ```
+
+2. Before setting `MEDIA_BUCKET`, run the [moderation check](deploy/creator-media/check_moderation.rb)
+   on each instance. It uses the same environment file and user as Sidekiq.
+   From the deployed repo root (or supply the check on standard input):
+
+   ```bash
+   sudo systemd-run --quiet --pipe --wait --collect -p User=webapp -p Group=webapp \
+     -p WorkingDirectory=/var/app/current -p EnvironmentFile=/opt/elasticbeanstalk/deployment/env \
+     -p 'Environment=RAILS_ENV=production RACK_ENV=production BUNDLE_GEMFILE=/var/app/current/Gemfile BUNDLE_WITHOUT=development:test HOME=/home/webapp' \
+     /bin/bash -c 'for f in /opt/elasticbeanstalk/bin/use-app-ruby.sh /opt/elasticbeanstalk/support/scripts/use-app-ruby.sh; do [ -f "$f" ] && . "$f" && break; done; exec bundle exec rails runner -' \
+     < deploy/creator-media/check_moderation.rb
+   ```
+
+   Stop on any failure. Complete [the creator safety runbook](deploy/creator-media/SAFETY.md).
+   The browser PUT preflight with `If-None-Match` returned 200; test a signed
+   write from staging before launch.
+   Older builds accept uploads on bucket configuration alone. Deploy the
+   migration, gated backend and workers first. Never mix old workers with this setup.
+3. Once the gated build is deployed, stage storage with intake **closed**:
+
+   ```bash
+   eb setenv -e Thinly-env MEDIA_UPLOADS_ENABLED=false MEDIA_BUCKET=thinly-creator-media-prod-e-kqxbqamttp MEDIA_REGION=us-east-1 MEDIA_MODERATION=rekognition
+   ```
+
+   Restart Sidekiq on every instance. Check the runbook and
+   [read-only preflight](deploy/creator-media/check_safety.rb) before authorizing
+   any global photo activation. In staging verify a cover and post in G1, the
+   locked and unlocked views of a members-only post, deletion, and `/up/jobs`.
+   For signed S3 reads, expect `X-Amz-Signature` instead of a CloudFront
+   signature. Check each creator flag independently before G4. Payments
+   remain a separate rollout. Keep the bucket when rolling back flags.
+
+#### Optional CloudFront deployment
+
 Post photos and cover photos need storage of their own. Until `MEDIA_BUCKET` is
 set, production refuses photo uploads with "Photos are being switched on…".
 
@@ -350,7 +405,7 @@ set, production refuses photo uploads with "Photos are being switched on…".
    - Browsers upload straight into it, so it needs this CORS rule:
 
      ```json
-     [{ "AllowedOrigins": ["https://thin.ly"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["*"], "MaxAgeSeconds": 3000 }]
+     [{ "AllowedOrigins": ["https://thin.ly"], "AllowedMethods": ["PUT"], "AllowedHeaders": ["Content-Type", "If-None-Match", "x-amz-*"], "MaxAgeSeconds": 3000 }]
      ```
 
    - The app uses three key prefixes:
@@ -418,16 +473,16 @@ set, production refuses photo uploads with "Photos are being switched on…".
   `secretsmanager:GetSecretValue` on the secret from C6. Elastic Beanstalk reads
   that secret when it starts instances.
 
-### C8. Environment settings (one `eb setenv`, before the deploy)
+### C8. Other environment settings
 
-Today's code ignores every one of these, so set them first. The deploy then
-starts the app and Sidekiq with everything already in place.
+Keep media configuration separate and follow C6. Do not set the bucket
+on any release that predates the upload gate.
 
 ```bash
-eb setenv -e Thinly-env CUSTOM_DOMAINS=off MEDIA_BUCKET=<bucket> MEDIA_CDN_HOST=media.thin.ly MEDIA_CDN_KEY_PAIR_ID=<K…> MEDIA_CDN_DISTRIBUTION_ID=<E…> STRIPE_PORTAL_CONFIGURATION=<bpc_…> STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET=<whsec_…> MAIL_POSTAL_ADDRESS="<street, city, state ZIP, country>"
+eb setenv -e Thinly-env CUSTOM_DOMAINS=off STRIPE_PORTAL_CONFIGURATION=<bpc_…> STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET=<whsec_…> MAIL_POSTAL_ADDRESS="<street, city, state ZIP, country>"
 ```
 
-**The private key**
+**The private key (optional CDN only)**
 - Elastic Beanstalk allows 4,096 bytes for **all** environment properties
   together, and the private key alone is about 1.7 KB. That's why it lives in
   Secrets Manager.
@@ -503,14 +558,14 @@ In the [production console](#appendix-commands-on-production):
 prod rails db:version
 ```
 
-It should print `Current version: 20261128183001`. If the number is older, the
+It should be at least `20261222000005`. If the number is older, the
 migrations didn't run: run `prod rails db:migrate` now.
 
 ```bash
 prod rails runner 'puts Sidekiq::Cron::Job.all.map(&:name).sort'
 ```
 
-The list should be: `custom_domains_check`, `governance`, `media_cleanup`,
+The list should include: `custom_domains_check`, `governance`, `media_cleanup`, `media_safety_recovery`,
 `membership_fee_sync`, `payment_recovery_reminders`, `publish_due_posts`,
 `social_counts` and `weekly_results`.
 
@@ -518,7 +573,8 @@ The list should be: `custom_domains_check`, `governance`, `media_cleanup`,
 prod rails runner 'puts ENV["MEDIA_CDN_PRIVATE_KEY"].to_s.start_with?("-----BEGIN")'
 ```
 
-This should print `true`. It reads the same settings file Sidekiq does.
+Only expect `true` for the optional CDN. With the current signed S3 setup
+this should print `false`.
 
 Last, `systemctl is-active sidekiq` should say `active`, and
 `/var/app/current/log/sidekiq.log` should show no errors.
@@ -587,7 +643,7 @@ production. They refuse anyway.
 
 ## G. Switch the new parts on: your page first, then everyone
 
-After every `eb setenv` below, restart Sidekiq
+After every `eb setenv` below, verify Sidekiq restarted
 ([appendix](#appendix-commands-on-production)).
 
 ### G1. Posts on your own page
@@ -596,7 +652,7 @@ After every `eb setenv` below, restart Sidekiq
 prod rails "thinly:creator_pages:enable[sdemian,posts]"
 ```
 
-- Post a photo. Rekognition checks it, then it appears.
+- Start with a text post. Only test photos with all C6 safeguards in place.
 - From a second account, like it, comment on it and follow you. The bell shows
   each one.
 
@@ -633,6 +689,9 @@ prod rails "thinly:creator_pages:enable[sdemian,members]"
 
 ### G4. Everyone
 
+Complete the [creator safety requirements](deploy/creator-media/SAFETY.md)
+and separate G2/G3 payment checks first. This switch is not the photo gate.
+
 ```bash
 eb setenv -e Thinly-env CREATOR_FEATURES=posts,members
 ```
@@ -652,12 +711,11 @@ Then restart Sidekiq.
     user.
 - **Browser extension:** publish it to the Chrome Web Store, then set
   `EXTENSION_STORE_URL` to its listing.
-- **Before you announce photos widely:** add child-safety hash matching (Thorn
-  Safer or PhotoDNA) and the NCMEC runbook (CREATOR_PAGES.md §9 and §11).
 
 ## H. If something goes wrong
 
 **One part misbehaves:** switch it off and restart Sidekiq.
+- `MEDIA_UPLOADS_ENABLED=false` pauses photos; keep storage and safety recovery running.
 - `eb setenv -e Thinly-env SUPPORT_PAYMENTS_ENABLED=false`
 - `CREATOR_FEATURES=` (an empty value removes it)
 - `CUSTOM_DOMAINS=off`
@@ -665,6 +723,8 @@ Then restart Sidekiq.
   `prod rails "thinly:creator_pages:disable[<handle>,posts]"`
 
 **Roll the code back**
+Do not roll back across the photo gate with the bucket configured or any
+pending cases. Follow the safety runbook first.
 1. `eb appversion` lists the versions. Deploy the one before:
    `eb deploy Thinly-env --version <label>`.
 2. The database can stay as it is. The 42 migrations only add tables and
@@ -989,7 +1049,7 @@ prod() { sudo -u webapp bash -c 'set -a; . /opt/elasticbeanstalk/deployment/env;
 Then run, for example, `prod rails console`, `prod rails db:version` or
 `prod rails runner '…'`. Don't run `bundle install` on an instance.
 
-**Restart Sidekiq** after any `eb setenv`, on every instance:
+**Restart Sidekiq** on every instance if the config hook isn't deployed:
 
 ```bash
 sudo systemctl restart sidekiq
@@ -1066,7 +1126,8 @@ LevelCode's sign-in callback is then
 | Setting | When | Value | What it does |
 |---|---|---|---|
 | `CUSTOM_DOMAINS` | Before the deploy | `off` | Hides own domains until the CloudFront side exists. **Domains are on when this is unset.** |
-| `MEDIA_BUCKET` | Before the deploy | bucket name | Storage for photos. Without it, production refuses photo uploads. |
+| `MEDIA_BUCKET` | After gated deploy, C6 | bucket name | Storage, not permission to accept photos. |
+| `MEDIA_UPLOADS_ENABLED` | After safety approval only | `true` | Global cover/post intake and processing. Requires [all safety settings](deploy/creator-media/SAFETY.md). |
 | `MEDIA_CDN_HOST` | Before the deploy | `media.thin.ly` | Where photos are served from. |
 | `MEDIA_CDN_KEY_PAIR_ID` | Before the deploy | `K…` | Signs the addresses of members-only photos. |
 | `MEDIA_CDN_PRIVATE_KEY` | Before the deploy, via Secrets Manager | the key on one line, `\n` between lines | Same. |
@@ -1079,7 +1140,7 @@ LevelCode's sign-in callback is then
 | `EXTENSION_STORE_URL` | When it's listed | an https store link | Offers the browser extension. |
 | `CUSTOM_DOMAIN_DISTRIBUTION_ID`, `CUSTOM_DOMAIN_CONNECTION_GROUP_ID`, `CUSTOM_DOMAIN_TARGET`, `CUSTOM_DOMAIN_IPS` | G5 | from `edge:setup` | Own domains (CUSTOM_DOMAINS.md). |
 | `MEDIA_REGION` | Only if the photo bucket isn't in the avatar bucket's region | region | Also Rekognition's region. |
-| `MEDIA_MODERATION` | Leave unset | — | Unset means Rekognition checks every photo. `off` turns that off. |
+| `MEDIA_MODERATION` | C6 | `rekognition` | Production rejects `off` and unknown values. |
 | `SUPPORT_APP_HOST` | Leave unset | — | Where people land after Stripe. Defaults to `DEV_HOST`. |
 | `SALES_GOAL_ARR`, `SALES_GOAL_DATE`, `EARNING_PAGES_GOAL` | Optional | defaults `1000000`, `2027-11-30`, `20000` | Goals shown in the sales cockpit. |
 | `UPLOADS_STORAGE` | Never in production | — | Development only. |
