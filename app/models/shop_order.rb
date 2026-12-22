@@ -8,7 +8,10 @@ class ShopOrder < ApplicationRecord
   scope :settled, -> { where.not(paid_at: nil) }
   scope :guest_downloads, -> { where(kind: "download", buyer_id: nil).where.not(guest_key: nil) }
   scope :redeemable, -> { guest_downloads.settled.where(status: "delivered").where.not(guest_email: nil).where.not(file_key: nil) }
-  after_update_commit :schedule_attribution, if: :saved_change_to_paid_at?
+  # Read the order's state at commit, not the last save's changes: the webhook can
+  # settle and refund an order in one transaction, and only the refund's changes remain.
+  after_update_commit :schedule_attribution
+  after_destroy_commit :discard_file
 
   validates :brief, presence: true, length: { maximum: 2000 }, if: :commission?
   validates :status, inclusion: { in: %w[pending failed paid in_progress delivered refunded] }
@@ -45,13 +48,23 @@ class ShopOrder < ApplicationRecord
     self.source_qr = arrival.qr_scan?
   end
 
+  # A paid sale still owes attribution while its click waits to be matched, or while
+  # the matched click's conversion is missing because writing it failed.
+  def attribution_pending?
+    return false unless paid_at && status != "refunded"
+
+    (click_uid.present? && !click_id) || conversion_owed?
+  end
+
   def reconcile_source!
     with_lock do
-      return unless paid_at && click_uid && !click_id && status != "refunded"
+      return unless paid_at && status != "refunded"
 
-      resolve_source
-      save! if changed?
-      record_conversion if click_id
+      if click_uid && !click_id
+        resolve_source
+        save! if changed?
+      end
+      record_conversion if conversion_owed?
     end
   end
 
@@ -111,9 +124,23 @@ class ShopOrder < ApplicationRecord
   private
 
   def schedule_attribution
-    ShopAttributionJob.perform_in(20, id) if paid_at && click_uid && !click_id
+    ShopAttributionJob.perform_in(20, id) if attribution_pending?
   rescue StandardError => e
     Rails.logger.error("[Shop order #{id}] attribution retry not queued: #{e.class}")
+  end
+
+  # Conversion.record_for_click! keys a sale on its link and external id, so a retry
+  # can't count it twice.
+  def conversion_owed?
+    return false unless click_id && click&.link&.user_id == profile.user_id
+
+    !Conversion.exists?(link_id: click.link_id, external_id: "shop-#{id}")
+  end
+
+  def discard_file
+    ShopFile.discard(file_key)
+  rescue StandardError => e
+    Rails.logger.warn("[Shop order #{id}] file not removed: #{e.class}")
   end
 
   def record_conversion

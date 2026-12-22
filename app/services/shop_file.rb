@@ -33,6 +33,13 @@ class ShopFile
     end
   end
 
+  # Orders keep the revision they bought, so a file goes only once nothing points at it.
+  def self.discard(key)
+    return if key.blank? || ShopListing.exists?(file_key: key) || ShopOrder.exists?(file_key: key)
+
+    MediaStorage.backend.delete(key)
+  end
+
   def self.read(key)
     Tempfile.create("purchase", binmode: true) do |file|
       MediaStorage.backend.download(key, to: file.path)

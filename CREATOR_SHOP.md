@@ -86,6 +86,12 @@ Reusing a channel on the same product does not create a second link.
   refund removes the sale from totals. **Shop > Orders** shows the source
   on the seller's copy of each attributed order.
 
+## Deleting a creator account
+
+Deleting a creator account deletes its listings, orders and private files,
+as it already deletes tips and memberships. Buyers lose access to that
+creator's downloads. The payments stay in the creator's Stripe account.
+
 ## Test-mode acceptance checks
 
 - Signed out, choose **Buy as guest** and use a test inbox. Check the paid

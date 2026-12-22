@@ -29,8 +29,12 @@ module Api
         head :forbidden if current_user.fan?
       end
 
+      # A support page only ever holds a supported currency; a Stripe account can hold
+      # any (for example SEK), so its currency is used only when the shop supports it.
       def currency
-        current_profile.support_page&.currency || current_user.creator_account&.default_currency || "USD"
+        account_currency = current_user.creator_account&.default_currency
+        current_profile.support_page&.currency ||
+          (account_currency if LinkCampaign::CURRENCIES.include?(account_currency)) || "USD"
       end
 
       def catalog

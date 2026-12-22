@@ -2,7 +2,9 @@ class ShopListing < ApplicationRecord
   LIMIT = 40
   PRODUCT_CHANNEL = "Product link".freeze
   belongs_to :profile
-  has_many :shop_orders, dependent: :restrict_with_error
+  # Deleting a creator account deletes its sales, as it does its tips and memberships.
+  # The payments themselves stay in the creator's Stripe account.
+  has_many :shop_orders, dependent: :destroy
   has_many :channel_links, -> { order(:id) }, class_name: "Link", dependent: :destroy, inverse_of: :shop_listing
   has_one :product_link, -> { where(shop_channel: PRODUCT_CHANNEL) }, class_name: "Link"
 
@@ -21,6 +23,7 @@ class ShopListing < ApplicationRecord
   after_create :ensure_product_link!
   after_update :sync_link_titles, if: :saved_change_to_title?
   after_update_commit :discard_unused_revision, if: :saved_change_to_file_key?
+  after_destroy_commit :discard_file
 
   def commission? = kind == "commission"
 
@@ -64,12 +67,15 @@ class ShopListing < ApplicationRecord
   end
 
   def discard_unused_revision
-    previous = file_key_before_last_save
-    return if previous.blank? || ShopOrder.exists?(file_key: previous)
-
-    MediaStorage.backend.delete(previous)
+    ShopFile.discard(file_key_before_last_save)
   rescue StandardError => e
     Rails.logger.warn("[Shop listing #{id}] unused revision not removed: #{e.class}")
+  end
+
+  def discard_file
+    ShopFile.discard(file_key)
+  rescue StandardError => e
+    Rails.logger.warn("[Shop listing #{id}] file not removed: #{e.class}")
   end
 
   def own_cover

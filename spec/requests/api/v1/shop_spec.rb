@@ -530,4 +530,75 @@ RSpec.describe "Creator shop", type: :request do
     get "#{path}/download", headers: auth_headers(fan)
     expect(response.body).to eq(pdf)
   end
+
+  it "lets a creator without a support page save drafts when Stripe's currency isn't supported" do
+    profile.support_page&.destroy!
+    owner.creator_account.update!(default_currency: "SEK")
+    post "/api/v1/shop_listings", params: attributes.merge(file: file, published: false), headers: auth_headers(owner)
+    expect(response).to have_http_status(:ok), response.body
+    expect(response.parsed_body["currency"]).to eq("USD")
+    owner.creator_account.update!(default_currency: "EUR")
+    post "/api/v1/shop_listings", params: attributes.merge(file: file, published: false), headers: auth_headers(owner)
+    expect(profile.shop_listings.order(:id).pluck(:currency)).to eq(%w[USD EUR])
+  end
+
+  it "deletes a creator account with paid and open orders, and every private file they kept" do
+    stored = ->(key) { MediaStorage.backend.root.join(key).exist? }
+    item = listing
+    buy(item)
+    complete(ShopOrder.sole)
+    sold_key = item.file_key
+    patch "/api/v1/shop_listings/#{item.id}", params: { file: file("%PDF-1.4\nsecond edition"), version: item.reload.lock_version },
+          headers: auth_headers(owner)
+    expect(response).to have_http_status(:ok), response.body
+    current_key = item.reload.file_key
+    buy(listing("commission"), brief: "A portrait")
+    expect(ShopOrder.pluck(:status)).to contain_exactly("delivered", "pending")
+    expect([ sold_key, current_key ].map(&stored)).to eq([ true, true ])
+    allow(Stripe::Customer).to receive(:retrieve).and_return(instance_double(Stripe::Customer, delete: true))
+
+    owner.reload.destroy!
+
+    expect(ShopListing.count + ShopOrder.count).to eq(0)
+    expect([ sold_key, current_key ].map(&stored)).to eq([ false, false ])
+  end
+
+  it "queues click matching when a refund settles the order in the same webhook" do
+    buy(listing, cid: "QueuedClick789")
+    order = ShopOrder.sole
+    session = Stripe::Checkout::Session.construct_from(paid(order))
+    allow(Stripe::Checkout::Session).to receive(:retrieve).and_return(session)
+    refund = { id: "ch_6", payment_intent: session.payment_intent, metadata: session.metadata.to_hash, amount_refunded: 500 }
+    Sidekiq::Testing.fake! do
+      ShopAttributionJob.clear
+      post_connect_event("charge.refunded", refund, account: account)
+      expect(response).to have_http_status(:ok)
+      expect(order.reload).to have_attributes(status: "delivered", refunded_cents: 500, click_uid: "QueuedClick789")
+      expect(ShopAttributionJob.jobs.map { |job| job["args"] }).to eq([ [ order.id ] ])
+    end
+  end
+
+  it "retries a sale's conversion when writing it fails, without undoing the payment" do
+    item = listing
+    click = Click.create!(link: item.product_link, uid: "FlakyWrite123", is_bot: false)
+    buy(item, cid: click.uid)
+    order = ShopOrder.sole
+    writes = 0
+    allow(Conversion).to receive(:record_for_click!).and_wrap_original do |original, *args, **options|
+      writes += 1
+      raise ActiveRecord::StatementTimeout, "busy" if writes == 1
+
+      original.call(*args, **options)
+    end
+    Sidekiq::Testing.fake! do
+      ShopAttributionJob.clear
+      complete(order)
+      expect(order).to have_attributes(status: "delivered", click_id: click.id, click_uid: nil)
+      expect(Conversion.where(source: "shop")).to be_empty
+      ShopAttributionJob.drain
+    end
+    expect(Conversion.where(source: "shop").sole).to have_attributes(click_id: click.id, value_cents: 1200)
+    ShopAttributionJob.new.perform(order.id)
+    expect(writes).to eq(2)
+  end
 end
