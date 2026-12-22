@@ -431,10 +431,14 @@ Rails.application.routes.draw do
   constraints(->(req) { !Levelcode::Hosts.current.include?(req.host) }) do
     get "/:lookup_code" => "api/v1/links#lookup_code", as: :lookup_code, constraints: { lookup_code: /[a-zA-Z0-9]{7}/ }
   end
-  # Creator pages and posts (/@handle, /@handle/p/<code>) and #tag pages
-  # (/tags/<name>, and a post opened from one) also answer a bare
-  # "Accept: */*": link-preview crawlers (Facebook and WhatsApp, Slack, X) ask
-  # that way, and must get the page with its preview tags, not a 404.
+  # A creator's page. Handles can contain dots, and sign-up makes many that do
+  # (first.last@… gets first.last). Without format: false, Rails reads
+  # /@first.last as "@first" in the format "last", and answers 404.
+  get "/@:handle", to: "static#ui", format: false, constraints: { handle: %r{[^/]+} }
+  # Creators' posts (/@handle/p/<code>) and #tag pages (/tags/<name>, and a
+  # post opened from one) also answer a bare "Accept: */*", as creator pages
+  # do: link-preview crawlers (Facebook and WhatsApp, Slack, X) ask that way,
+  # and must get the page with its preview tags, not a 404.
   match "*ui", to: "static#ui", via: :get, constraints: lambda { |request|
     !request.path.start_with?("/api/") &&
       (request.format.html? || (request.path.start_with?("/@", "/tags/") && request.format == Mime::ALL))

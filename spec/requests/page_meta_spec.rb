@@ -70,6 +70,56 @@ RSpec.describe "Link previews for creator pages", type: :request do
     expect(meta(head, "name", "robots")).to eq("noindex, nofollow")
   end
 
+  # Rails read the end of /@first.last as a file extension and answered 404. Some handles
+  # end in a real one (dj.mp3), which it treats differently from an unknown one.
+  describe "handles with a dot" do
+    %w[first.last a.b-c_d dj.mp3 anna.json jane.md].each do |handle|
+      it "opens /@#{handle} for browsers and link previews" do
+        creator.profile.update!(handle: handle)
+
+        [ "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "text/html", "*/*" ].each do |accept|
+          get "/@#{handle}?ref=bio", headers: { "Accept" => accept }
+
+          expect(response).to have_http_status(:ok), "Accept: #{accept} got #{response.status}"
+          expect(response.media_type).to eq("text/html")
+          expect(response.body).to include("<title>Maria Lopez (@#{handle}) · thin.ly</title>")
+        end
+      end
+    end
+
+    it "loads what the page asks for: the profile, its posts and its QR code" do
+      creator.profile.update!(handle: "anna.json")
+      creator.profile.enable_feature!(:posts)
+
+      get "/api/v1/profiles/anna.json"
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body["handle"]).to eq("anna.json")
+      %w[posts qr].each do |part|
+        get "/api/v1/profiles/anna.json/#{part}"
+        expect(response).to have_http_status(:ok), "#{part} got #{response.status}"
+      end
+      get "/@anna.json/p/nope123", headers: { "Accept" => "text/html" }
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "opens the page someone gets by signing up as first.last@…" do
+      newcomer = create(:user, email: "first.last@example.com")
+
+      get URI(newcomer.profile.public_url).path, headers: { "Accept" => "text/html" }
+
+      expect(newcomer.profile.handle).to eq("first.last")
+      expect(response).to have_http_status(:ok)
+    end
+  end
+
+  it "still answers 404 for files that don't exist" do
+    %w[/wp-login.php /first.last /notes.json /@maria/photo.png].each do |path|
+      get path, headers: { "Accept" => "text/html" }
+
+      expect(response).to have_http_status(:not_found), "#{path} got #{response.status}"
+    end
+  end
+
   it "can't be used to inject markup" do
     creator.profile.update!(display_name: %(Maria"><script>alert(1)</script>), bio: %(</script><script>alert(2)</script> & "quotes"))
 
