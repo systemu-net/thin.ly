@@ -72,10 +72,11 @@ class Profile < ApplicationRecord
       .freeze
   end
 
-  PRIVACY_KEYS = %w[is_public show_followers allow_follow allow_messages].freeze
+  PRIVACY_KEYS = %w[is_public show_followers show_photo_history allow_follow allow_messages].freeze
   DEFAULT_PRIVACY = {
     "is_public" => true,
     "show_followers" => true,
+    "show_photo_history" => true,
     "allow_follow" => true,
     "allow_messages" => false
   }.freeze
@@ -227,7 +228,11 @@ class Profile < ApplicationRecord
 
   # Privacy accessors (privacy is a jsonb blob with string keys).
   PRIVACY_KEYS.each do |flag|
-    define_method("#{flag}?") { ActiveModel::Type::Boolean.new.cast(privacy&.dig(flag)) }
+    define_method("#{flag}?") do
+      # Existing profiles predate the photo history preference.
+      value = privacy.to_h.fetch(flag) { DEFAULT_PRIVACY[flag] if flag == "show_photo_history" }
+      ActiveModel::Type::Boolean.new.cast(value)
+    end
   end
 
   # The links a visitor may see: curated, visible, and currently active per the

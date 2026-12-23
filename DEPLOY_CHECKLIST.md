@@ -602,6 +602,15 @@ prod rails thinly:photos:backfill
 This marks profile photos uploaded before 2026-11-28, so Home doesn't ask those
 people for a photo again.
 
+**Profile photo history** requires the `create_profile_photos` migration and
+read/write/delete access to `media/private/` in the private `MEDIA_BUCKET`.
+Leave `MEDIA_UPLOADS_ENABLED` off: history copies only the processed avatar on
+replacement. A failed archive stops the replacement. The backfill above
+cannot recover already deleted files. Check with a test creator: replace a
+photo, verify both photos on the public page, then turn off **Show previous
+profile photos** and verify a fresh visitor sees only the current photo.
+Previously issued history URLs expire after 15 minutes.
+
 ```bash
 prod rails revenue:backfill FROM_STRIPE=1
 ```

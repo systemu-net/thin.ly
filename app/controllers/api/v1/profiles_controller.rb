@@ -23,7 +23,7 @@ module Api
         updated = Profile.transaction do
           # Serialize with audited assignment/withdrawal. Reload under lock
           # before comparing even a submitted copy of the old handle.
-          @profile.lock! if params.require(:profile).key?(:handle)
+          @profile.lock! if params.require(:profile).key?(:handle) || params[:profile].key?(:privacy)
           @profile.update(merged_profile_attributes)
         end
 

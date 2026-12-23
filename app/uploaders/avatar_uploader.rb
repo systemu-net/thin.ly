@@ -10,8 +10,7 @@ class AvatarUploader < CarrierWave::Uploader::Base
     "uploads/#{model.class.to_s.underscore}/#{mounted_as}/#{model.id}"
   end
 
-  # Process images: resize first, then convert to WebP and optimize
-  process resize_to_fill: [ 400, 400 ]  # Square avatar, 400x400px
+  process :resize_avatar
   process :convert_and_optimize
 
   # Create thumbnail version for faster loading in lists/navigation
@@ -34,9 +33,9 @@ class AvatarUploader < CarrierWave::Uploader::Base
     1..5.megabytes
   end
 
-  # Override the filename to always use .webp extension
+  # A replaced photo must not inherit a previous photo's year-long cache.
   def filename
-    "avatar.webp"
+    @avatar_filename ||= "avatar_#{SecureRandom.uuid}.webp"
   end
 
   # Set correct content type for S3
@@ -53,6 +52,13 @@ class AvatarUploader < CarrierWave::Uploader::Base
   end
 
   private
+
+  # Keep generated icons the same size for AvatarUploads' legacy comparison.
+  # Real photos get a larger square for the full-screen viewer.
+  def resize_avatar
+    size = original_filename.match?(/\Aavatar_[a-f0-9]{8}\.png\z/) ? 400 : 960
+    resize_to_fill(size, size)
+  end
 
   # Convert image to WebP format and optimize
   def convert_and_optimize
@@ -71,10 +77,5 @@ class AvatarUploader < CarrierWave::Uploader::Base
 
       img
     end
-  end
-
-  def secure_token
-    var = :"@#{mounted_as}_secure_token"
-    model.instance_variable_get(var) or model.instance_variable_set(var, SecureRandom.uuid)
   end
 end

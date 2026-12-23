@@ -9,7 +9,7 @@ RSpec.describe AvatarUploads do
   # photo file was last written at `written`.
   def account(written:, saved_again: written, **attributes)
     user = create(:user, **attributes)
-    user.update_columns(created_at: signup, updated_at: saved_again)
+    user.update_columns(created_at: signup, updated_at: saved_again, avatar_uploaded_at: attributes[:avatar_uploaded_at])
     written_at(user, written)
     user
   end

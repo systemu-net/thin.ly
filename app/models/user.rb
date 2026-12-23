@@ -62,6 +62,7 @@ class User < ApplicationRecord
   has_many :credit_wallets, dependent: :destroy
   has_many :usage_events, dependent: :destroy
   has_one :profile, dependent: :destroy
+  has_many :profile_photos, dependent: :destroy
   has_many :tracking_pixels, dependent: :destroy
   # Own domains for short links (go.yourbrand.com) — CUSTOM_DOMAINS.md.
   has_many :custom_domains, dependent: :destroy
@@ -121,6 +122,7 @@ class User < ApplicationRecord
   mount_uploader :avatar, AvatarUploader
 
   before_validation :generate_default_avatar, on: :create, if: -> { avatar.blank? }
+  before_save :record_avatar_change, if: :will_save_change_to_avatar?
   before_validation :stamp_terms_acceptance, on: :create
   # `before_create`, NOT `before_validation`: this reaches out to Stripe, and a
   # `before_validation` hook fires even when the record is about to be REJECTED.
@@ -446,12 +448,39 @@ class User < ApplicationRecord
     self.terms_accepted_version ||= TERMS_VERSION
   end
 
+  # CarrierWave has written the new identifier, but the old file is still
+  # available until commit. Never archive a removal or the starting pattern.
+  def record_avatar_change
+    archive_previous_avatar if persisted?
+    self.avatar_uploaded_at = Time.current if self[:avatar].present? && avatar != @starting_pattern
+    self.avatar_uploaded_at = nil if self[:avatar].blank?
+  end
+
+  def archive_previous_avatar
+    previous = User.lock.select(:id, :avatar, :avatar_uploaded_at).find(id)
+    if previous[:avatar] != avatar_in_database
+      errors.add(:avatar, "changed in another session. Reload and try again.")
+      throw :abort
+    end
+    return if self[:avatar].blank? || !previous.avatar_uploaded_at?
+
+    unless RequestThrottle.allow?("avatar:replace:#{id}", limit: 20, period: 1.hour.to_i)
+      errors.add(:avatar, "has been changed too often. Try again later.")
+      throw :abort
+    end
+    ProfilePhoto.archive!(previous)
+  rescue ProfilePhoto::StorageError
+    errors.add(:avatar, "could not be saved to photo history. Please try again.")
+    throw :abort
+  end
+
   def generate_default_avatar
     return if avatar.present?
 
     begin
       generator = JdenticonGenerator.new(email)
       self.avatar = generator.generate
+      @starting_pattern = avatar
     rescue => e
       Rails.logger.error "Failed to generate avatar for user #{email}: #{e.message}"
       # Don't fail user creation if avatar generation fails
