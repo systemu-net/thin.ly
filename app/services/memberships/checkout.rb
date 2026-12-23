@@ -45,7 +45,7 @@ module Memberships
     private
 
     # A post code alone is also used for attribution on ordinary profile joins.
-    def unlock_post? = @params[:unlock_post] == true
+    def unlock_post? = ActiveModel::Type::Boolean.new.cast(@params[:unlock_post]) == true
 
     def choose(page)
       if @params[:tier_id].present?

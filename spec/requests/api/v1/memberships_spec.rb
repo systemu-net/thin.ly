@@ -29,6 +29,19 @@ RSpec.describe "Memberships", type: :request do
       )
     end
 
+    it "checks eligibility and returns to the post for a form-encoded unlock" do
+      record = publish_post(profile, photos: 0, audience: "members", min_tier: create_tier(profile))
+      path = "/api/v1/profiles/maria/memberships"
+      params = { post_code: record.code, unlock_post: "true" }
+      post path, params: params.merge(monthly_amount_cents: 300), headers: auth_headers(fan)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(stripe_calls[:checkout]).to be_empty
+
+      post path, params: params.merge(tier_id: record.min_tier_id), headers: auth_headers(fan)
+      expect(response).to have_http_status(:created)
+      expect(stripe_calls[:checkout].sole[:params][:cancel_url]).to end_with("#{record.page_path}?unlock=cancelled")
+    end
+
     it "does not start checkout for a missing, public, or no longer qualifying post" do
       record = publish_post(profile, photos: 0, audience: "members", min_tier: create_tier(profile))
       [ "missing", publish_post(profile, photos: 0).code, record.code ].each do |code|
