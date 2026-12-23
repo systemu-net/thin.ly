@@ -3,8 +3,10 @@
 module ChildSafety
   class Unavailable < StandardError; end
   Signal = Data.define(:kind, :reference)
-  PILOT_MODES = %w[manual_review hybrid].freeze
-  HIVE_MODES = %w[hive_combined hybrid].freeze
+  SCREENED_PILOT_MODES = %w[hybrid founder].freeze
+  PILOT_MODES = (SCREENED_PILOT_MODES + %w[manual_review]).freeze
+  HIVE_MODES = (SCREENED_PILOT_MODES + %w[hive_combined]).freeze
+  ADMIN_ID = /\A[1-9]\d{0,17}\z/
 
   module_function
 
@@ -17,15 +19,28 @@ module ChildSafety
     pilot_mode == "manual_review"
   end
 
+  def founder_pilot?
+    pilot_mode == "founder"
+  end
+
+  # Never infer the uploader from the order or size of the responder list.
+  def founder_id
+    id = ENV["CHILD_SAFETY_FOUNDER_ID"].to_s.strip
+    id.to_i if ADMIN_ID.match?(id)
+  end
+
   def responder_ids
     ids = ENV["CHILD_SAFETY_ADMIN_IDS"].to_s.split(",", -1).map(&:strip)
-    return [] unless ids.all? { |id| id.match?(/\A[1-9]\d{0,17}\z/) }
+    return [] unless ids.all? { |id| ADMIN_ID.match?(id) }
 
     ids.map(&:to_i).uniq
   end
 
   def contact
     address = ENV["CHILD_SAFETY_EMAIL"].to_s.strip
+    if address.empty? && founder_pilot? && responder_ids.include?(founder_id)
+      address = User.where(id: founder_id, role: "admin").where.not(email_verified_at: nil).pick(:email)
+    end
     address if URI::MailTo::EMAIL_REGEXP.match?(address)
   end
 
@@ -43,7 +58,9 @@ module ChildSafety
     missing << "MEDIA_REGION" if PILOT_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"]) && ENV["MEDIA_REGION"] != "us-east-1"
     missing << "CHILD_SAFETY_EMAIL" unless contact
     ids = responder_ids
-    missing << "CHILD_SAFETY_ADMIN_IDS" unless ids.size >= 2 && User.where(role: "admin", id: ids).count == ids.size
+    missing << "CHILD_SAFETY_FOUNDER_ID" if founder_pilot? && !ids.include?(founder_id)
+    minimum = founder_pilot? ? 1 : 2
+    missing << "CHILD_SAFETY_ADMIN_IDS" unless ids.size >= minimum && User.where(role: "admin", id: ids).count == ids.size
     bucket = ENV["CHILD_SAFETY_BUCKET"].to_s
     missing << "CHILD_SAFETY_BUCKET" unless bucket.match?(/\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\z/) &&
       ![ ENV["MEDIA_BUCKET"], ENV["S3_BUCKET"] ].include?(bucket)

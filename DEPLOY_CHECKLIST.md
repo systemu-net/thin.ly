@@ -392,7 +392,9 @@ settings in C8 to roll out media alone.
    any photo activation. For the [approved creator pilot](deploy/creator-media/SAFETY.md#phase-1-manual-pilot),
    use `manual_review` with individual grants. The [hybrid pilot](deploy/creator-media/SAFETY.md#phase-2-hybrid-pilot)
    requires Hive Combined, Rekognition and a separate `photo_auto_approval`
-   grant for automatic release. Neither pilot uses global Hive intake.
+   grant for automatic release. The [founder pilot](deploy/creator-media/SAFETY.md#founder-pilot)
+   keeps those checks but restricts uploads to one designated administrator.
+   Flagged photos require another named admin. No pilot uses global Hive intake.
    In staging verify a cover and post in G1, the
    locked and unlocked views of a members-only post, deletion, and `/up/jobs`.
    For signed S3 reads, expect `X-Amz-Signature` instead of a CloudFront
@@ -1141,7 +1143,8 @@ LevelCode's sign-in callback is then
 | `CUSTOM_DOMAINS` | Before the deploy | `off` | Hides own domains until the CloudFront side exists. **Domains are on when this is unset.** |
 | `MEDIA_BUCKET` | After gated deploy, C6 | bucket name | Storage, not permission to accept photos. |
 | `MEDIA_UPLOADS_ENABLED` | After safety approval only | `true` | Master switch for post/cover intake. Requires [mode-specific safety settings](deploy/creator-media/SAFETY.md). |
-| `CHILD_SAFETY_PROVIDER` | Before photo activation | `manual_review`, `hybrid` or `hive_combined` | Manual or hybrid invitation-only pilot, or a separate global launch with Hive. |
+| `CHILD_SAFETY_PROVIDER` | Before photo activation | `founder`, `manual_review`, `hybrid` or `hive_combined` | Founder-only, invitation-only pilots, or a separate global launch with Hive. |
+| `CHILD_SAFETY_FOUNDER_ID` | Founder pilot only | Numeric admin user ID | Also include in `CHILD_SAFETY_ADMIN_IDS`. Verified account email is used if `CHILD_SAFETY_EMAIL` is unset. |
 | `MEDIA_CDN_HOST` | Before the deploy | `media.thin.ly` | Where photos are served from. |
 | `MEDIA_CDN_KEY_PAIR_ID` | Before the deploy | `K…` | Signs the addresses of members-only photos. |
 | `MEDIA_CDN_PRIVATE_KEY` | Before the deploy, via Secrets Manager | the key on one line, `\n` between lines | Same. |

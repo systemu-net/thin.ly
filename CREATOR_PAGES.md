@@ -365,6 +365,7 @@ To run without a tunnel, start Rails on localhost:3000, then run
 - Production creator photos require the child-safety gate and Rekognition. Setting `MEDIA_MODERATION=off` closes intake. Local checks do not send photos to either provider.
 - Rekognition flags explicit content, violence, visually disturbing content or hate symbols at ≥ 80% confidence. The [approved creator pilot](deploy/creator-media/SAFETY.md#phase-1-manual-pilot) holds **every** photo, including covers, without requiring Hive.
 - The [hybrid pilot](deploy/creator-media/SAFETY.md#phase-2-hybrid-pilot) still requires an individual upload grant. Only creators with a separate `photo_auto_approval` grant at upload and release skip human review, and only after both Hive Combined and Rekognition clear the photo.
+- The [founder pilot](deploy/creator-media/SAFETY.md#founder-pilot) applies those same checks to one designated admin. The founder's verified email can receive safety alerts. Flagged photos remain private until a second, named administrator reviews them.
 - Held photos wait under Team → Reports → **Photo review**. Pilot reviews are restricted to named responders other than the uploader. They can allow, reject or escalate to restricted preservation. A post with a held photo can't go out.
 
 **Different from the plan**
