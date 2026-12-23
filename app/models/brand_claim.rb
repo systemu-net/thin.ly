@@ -1,5 +1,35 @@
 # The only path that assigns a protected identity. All state transitions and
 # their audit events commit with the handle change or roll back together.
+# == Schema Information
+#
+# Table name: brand_claims
+#
+#  id            :bigint           not null, primary key
+#  dns_token     :string
+#  domain        :string           not null
+#  expires_at    :datetime         not null
+#  handle        :string           not null
+#  status        :string           default("pending_dns"), not null
+#  verified_at   :datetime
+#  created_at    :datetime         not null
+#  updated_at    :datetime         not null
+#  profile_id    :bigint           not null
+#  renewal_of_id :bigint
+#
+# Indexes
+#
+#  index_brand_claims_on_profile_id             (profile_id)
+#  index_brand_claims_on_renewal_of_id          (renewal_of_id)
+#  index_brand_claims_on_status_and_expires_at  (status,expires_at)
+#  one_approved_brand_per_profile               (profile_id) UNIQUE WHERE ((status)::text = 'approved'::text)
+#  one_approved_claim_per_brand                 (handle) UNIQUE WHERE ((status)::text = 'approved'::text)
+#  one_pending_claim_per_profile                (profile_id) UNIQUE WHERE ((status)::text = ANY ((ARRAY['pending_dns'::character varying, 'pending_review'::character varying])::text[]))
+#
+# Foreign Keys
+#
+#  fk_rails_...  (profile_id => profiles.id) ON DELETE => cascade
+#  fk_rails_...  (renewal_of_id => brand_claims.id) ON DELETE => nullify
+#
 class BrandClaim < ApplicationRecord
   class Denied < StandardError; end
 
