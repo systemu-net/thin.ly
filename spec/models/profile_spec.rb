@@ -73,7 +73,7 @@ RSpec.describe Profile, type: :model do
     it "keeps the literal blocklist, canonical handles and original aliases in the reservation set" do
       expect(Profile::RESERVED_HANDLES.size).to be > 800
       expect(Profile::RESERVED_HANDLES).to be_a(Set)
-      expect(Profile::RESERVED_HANDLES).to include("admin", "anthropic", "microsoft", "msft", "ko-fi")
+      expect(Profile::RESERVED_HANDLES).to include("admin", "anthropic", "microsoft", "msft", "ko-fi", "eu")
     end
 
     it "does not consult approvals on creation or grant a protected name to a new profile" do

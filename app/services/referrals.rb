@@ -25,11 +25,10 @@ module Referrals
     handle ? "#{SalesMessages.app_origin}/register?ref=#{handle.downcase}" : nil
   end
 
-  # Run before changing the handle, in the same transaction. Only the server
-  # writes this top-level key. JSON null freezes an unowned address; a missing
-  # key (SQL NULL) still resolves by handle until its first rename.
-  def preserve_for_rename!(profile, new_handle)
-    handles = [ profile.handle.downcase, HandlePolicy.normalize(new_handle) ]
+  # Freeze legacy referrals before either address changes hands. New signups
+  # already have a server-set profile id or JSON null for an unowned address.
+  def preserve_for_rename!(old_handle, new_handle)
+    handles = [ old_handle.downcase, new_handle.downcase ]
     return if handles.first == handles.last
 
     User.where("#{REF_HANDLE_SQL} IN (?) AND #{REF_PROFILE_SQL} IS NULL", handles).update_all(<<~SQL.squish)

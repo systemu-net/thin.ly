@@ -1,7 +1,7 @@
 require "rails_helper"
 
 RSpec.describe Referrals do
-  let(:lena) do
+  let!(:lena) do
     create(:user, stripe_id: "cus_lena").tap { |u| u.profile.update!(handle: "lena", display_name: "Lena") }
   end
 
@@ -22,22 +22,17 @@ RSpec.describe Referrals do
   end
 
   describe ".preserve_for_rename!" do
-    def rename(profile, handle)
-      described_class.preserve_for_rename!(profile, handle)
-      profile.update!(handle: handle)
-    end
-
     it "keeps signups with the original profile across assignment, release and reuse" do
       original = referred_customer
       unmatched = referred_customer(ref: "lena-studio")
-      rename(lena.profile, "lena-studio")
+      lena.profile.update!(handle: "lena-studio")
       expect(described_class.referrer_of(unmatched.reload)).to be_nil
       expect(described_class.summary(lena)).to include(friends_signed_up: 1)
 
       during = referred_customer(ref: "Lena-Studio")
-      rename(lena.profile, "member-lena")
+      lena.profile.update!(handle: "member-lena")
       successor = create(:user)
-      rename(successor.profile, "lena-studio")
+      successor.profile.update!(handle: "lena-studio")
       replacement = create(:user)
       replacement.profile.update!(handle: "lena")
       fresh = referred_customer(ref: "lena-studio")
@@ -58,14 +53,25 @@ RSpec.describe Referrals do
       forged = { "referral_profile_id" => create(:user).profile.id }
       SignupAttribution.stamp!(friend, forged.merge("params" => forged.merge("ref" => lena.profile.handle)))
       expect(described_class.referrer_of(friend.reload)).to eq(lena)
-      rename(lena.profile, "lena-studio")
+      expect(friend.signup_attribution["referral_profile_id"]).to eq(lena.profile.id)
+      lena.profile.update!(handle: "lena-studio")
       expect(described_class.referrer_of(friend.reload)).to eq(lena)
+    end
+
+    it "rolls back legacy attribution if the rename does not commit" do
+      friend = referred_customer
+      Profile.transaction(requires_new: true) do
+        lena.profile.update!(handle: "lena-studio")
+        expect(friend.reload.signup_attribution["referral_profile_id"]).to eq(lena.profile.id)
+        raise ActiveRecord::Rollback
+      end
+      expect(lena.profile.reload.handle).to eq("lena")
+      expect(friend.reload.signup_attribution).not_to have_key("referral_profile_id")
     end
   end
 
   it "credits both people $10 when the friend makes a first payment, and only then" do
     friend = referred_customer
-    lena
     ActionMailer::Base.deliveries.clear
 
     described_class.on_first_payment!(first_payment(friend))
@@ -82,14 +88,12 @@ RSpec.describe Referrals do
 
   it "pays once per friend, even if their payments start again later" do
     friend = referred_customer
-    lena
     described_class.on_first_payment!(first_payment(friend))
     described_class.on_first_payment!(AccountEvent.new(name: AccountEvent::MRR_NEW, user: friend))
     expect(AccountEvent.named("referral.rewarded").count).to eq(1)
   end
 
   it "ignores an expansion, a self-referral, an unknown handle and the sales team's links" do
-    lena
     expect(described_class.on_first_payment!(AccountEvent.new(name: AccountEvent::MRR_EXPANSION, user: lena))).to be_nil
 
     lena.update!(signup_attribution: { "params" => { "ref" => "lena" } })
@@ -101,7 +105,6 @@ RSpec.describe Referrals do
   end
 
   it "stops paying the referrer after 12 a year, but still welcomes the friend" do
-    lena
     12.times { AccountEvent.record!(user: lena, name: "referral.rewarded", properties: {}) }
     friend = referred_customer
     described_class.on_first_payment!(first_payment(friend))
@@ -143,7 +146,6 @@ RSpec.describe Referrals do
 
   it "runs from the Stripe webhook on a first payment" do
     friend = referred_customer(stripe_id: "cus_kai")
-    lena
     friend.thinly_subscription.update_columns(subscription_id: "sub_kai", status: "incomplete")
     metadata = { "name" => "Creator", "links" => "300", "qr_codes" => "300", "brand_pages" => "3", "campaigns" => "10" }
     allow(Stripe::Product).to receive(:retrieve).and_return(double("product", metadata: double(as_json: metadata), name: "Creator"))

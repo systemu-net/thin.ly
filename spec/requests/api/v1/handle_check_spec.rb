@@ -44,6 +44,9 @@ RSpec.describe "Handle check, signed out", type: :request do
   it "says a reserved handle is reserved" do
     expect(check("admin")).to eq("handle" => "admin", "available" => false, "reason" => "reserved")
     expect(check("settings")).to include("available" => false, "reason" => "reserved")
+    expect(check("EU")).to include("available" => false, "reason" => "reserved")
+    expect(check("1inked1n")).to include("available" => false, "reason" => "reserved")
+    expect(check("off1cial-orac1e")).to include("available" => false, "reason" => "protected", "brand_handle" => "oracle")
   end
 
   it "identifies the enrolled organization for protected names, even when occupied" do

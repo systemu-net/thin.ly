@@ -97,6 +97,7 @@ class Profile < ApplicationRecord
   has_one :support_page, dependent: :destroy
   has_many :shop_listings, dependent: :destroy
   has_many :shop_orders, through: :shop_listings
+  before_update :preserve_referrals, if: :will_save_change_to_handle?
   after_update :refresh_shop_destinations, if: :saved_change_to_handle?
   after_update :refresh_post_destinations, if: :saved_change_to_handle?
   # The wide photo across the top of the page, with the profile photo on it.
@@ -239,6 +240,10 @@ class Profile < ApplicationRecord
   end
 
   private
+
+  def preserve_referrals
+    Referrals.preserve_for_rename!(handle_in_database, handle)
+  end
 
   def refresh_shop_destinations
     shop_listings.each do |item|

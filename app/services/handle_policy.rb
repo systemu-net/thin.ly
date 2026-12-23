@@ -1,6 +1,21 @@
 # Shared by profile validation, the public handle check and signup generation.
 module HandlePolicy
-  AUTHORITY = Regexp.union(%w[
+  # Compile only reviewed words. Each position accepts the exact letter or
+  # its digit, so a "1" can represent i and l independently in the same word.
+  DIGITS = {
+    "o" => "0", "i" => "1", "l" => "1", "z" => "2", "e" => "3", "a" => "4",
+    "s" => "5", "g" => "69", "t" => "7", "b" => "8"
+  }.freeze
+
+  def self.lookalike_pattern(word)
+    Regexp.new(Regexp.escape(word).gsub(/[a-z]/) { |letter| DIGITS.key?(letter) ? "[#{letter}#{DIGITS[letter]}]" : letter })
+  end
+
+  STRICT_KEYS = ProtectedBrand::INDEX.filter_map do |key, brand|
+    [ key.length, /\A#{lookalike_pattern(key)}\z/, brand ] if brand.strict?
+  end.group_by(&:first).freeze
+
+  AUTHORITY_WORDS = %w[
     official verified real hq team staff admin security trust safety support
     customersupport customerservice customercare service care helpdesk help
     account accounts login signin verify verification recovery recover
@@ -9,9 +24,13 @@ module HandlePolicy
     billing payment payments pay finance financial financialservices bank banking
     invoice invoices refund refunds wallet payroll sales investors
     corporate corp global press ceo founder
-  ].sort_by { |word| -word.length })
+  ].sort_by { |word| -word.length }.freeze
+  AUTHORITY = Regexp.union(AUTHORITY_WORDS)
   AUTHORITY_PREFIX = /\A#{AUTHORITY}/
   AUTHORITY_SUFFIX = /#{AUTHORITY}\z/
+  ROLE_VARIANTS = Regexp.union(AUTHORITY_WORDS.map { |word| lookalike_pattern(word) })
+  VARIANT_PREFIX = /\A#{ROLE_VARIANTS}/
+  VARIANT_SUFFIX = /#{ROLE_VARIANTS}\z/
   REGION = Regexp.union(%w[
     us usa uk gb eu au ca de fr es it br mx in jp cn kr sg nz ae za
     canada europe australia india japan china germany france brazil asia latam emea apac
@@ -46,16 +65,20 @@ module HandlePolicy
     # and a digit immediately before the tail may stand for a letter.
     candidate = key
     until candidate.empty?
-      # A one can stand for either i or l. Keep literal digits as a separate
-      # form so legitimate numeric keys win before any substitutions.
-      forms = [ candidate, candidate.tr("0-9", "oizeasgtbg"), candidate.tr("0-9", "olzeasgtbg") ]
-      forms.uniq.each do |form|
-        brand = ProtectedBrand.match(form)
-        return brand if brand && (form == key || brand.strict?)
+      brand = ProtectedBrand.match(candidate)
+      return brand if brand && (candidate == key || brand.strict?)
 
-        authority_stems(form).each do |stem|
-          brand = ProtectedBrand.match(stem)
-          return brand if brand && (form == candidate || brand.strict?)
+      authority_stems(candidate, AUTHORITY_PREFIX, AUTHORITY_SUFFIX).each do |stem|
+        brand = ProtectedBrand.match(stem)
+        return brand if brand
+      end
+
+      if candidate.match?(/\d/)
+        stems = authority_stems(candidate, VARIANT_PREFIX, VARIANT_SUFFIX)
+        [ candidate, *stems ].each do |stem|
+          STRICT_KEYS[stem.length]&.each do |_, pattern, entry|
+            return entry if pattern.match?(stem)
+          end
         end
       end
       break unless candidate.match?(/\d\z/)
@@ -68,9 +91,9 @@ module HandlePolicy
 
   # Check each edge independently: the "pay" in "paypal-support" is part
   # of the brand, but both edges are roles in "official-msft-support".
-  def authority_stems(form)
-    prefix = form[AUTHORITY_PREFIX]
-    suffix = form[AUTHORITY_SUFFIX]
+  def authority_stems(form, prefix_pattern, suffix_pattern)
+    prefix = form[prefix_pattern]
+    suffix = form[suffix_pattern]
     stems = []
     stems << form.delete_prefix(prefix) if prefix
     stems << form.delete_suffix(suffix) if suffix

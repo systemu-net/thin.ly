@@ -31,6 +31,23 @@ RSpec.describe "Api::V1::Profile (owner)", type: :request do
   describe "PATCH /api/v1/profile" do
     before { sign_in user }
 
+    it "keeps prior referrals with the original owner when the old handle is reused" do
+      profile.update!(handle: "lena")
+      friend = create(:user, signup_attribution: { "params" => { "ref" => "Lena" } })
+      unmatched = create(:user, signup_attribution: { "params" => { "ref" => "lena-studio" } })
+
+      patch "/api/v1/profile", params: { profile: { handle: " @Lena-Studio " } }, headers: auth_headers(user), as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(profile.reload.handle).to eq("lena-studio")
+      successor = create(:user)
+      successor.profile.update!(handle: "lena")
+      expect(Referrals.referrer_of(friend.reload)).to eq(user)
+      expect(Referrals.referrer_of(unmatched.reload)).to be_nil
+      expect(Referrals.summary(user)[:friends_signed_up]).to eq(1)
+      expect(Referrals.summary(successor)[:friends_signed_up]).to eq(0)
+    end
+
     it "updates identity, accent and bio" do
       patch "/api/v1/profile",
         params: { profile: { display_name: "Alex Rivera", bio: "Designer", accent: "mint" } }.to_json,

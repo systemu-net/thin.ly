@@ -18,7 +18,7 @@ class BrandClaim < ApplicationRecord
     raise Denied, "Choose an organization available for verification." unless brand&.claimable?
     raise Denied, "Create a creator profile before applying." if applicant.fan?
 
-    applicant.with_lock do
+    applicant.with_lock("FOR NO KEY UPDATE") do
       profile = applicant.profile
       raise Denied, "Create your profile first." unless profile
       profile.lock!
@@ -115,7 +115,9 @@ class BrandClaim < ApplicationRecord
   # order. Never wait for a DNS lookup while holding a database lock.
   def with_identity_lock
     transaction do
-      applicant = User.lock.find(profile.user_id)
+      # New post links reference this user while holding the profile lock.
+      # Don't block their foreign key checks while waiting for the profile.
+      applicant = User.lock("FOR NO KEY UPDATE").find(profile.user_id)
       locked_profile = Profile.lock.find(profile_id)
       lock!
       self.profile = locked_profile
@@ -132,7 +134,7 @@ class BrandClaim < ApplicationRecord
     BrandClaim.where(renewal_of_id: id, status: PENDING).each do |renewal|
       renewal.close!("cancelled", actor, "Original approval ended.")
     end
-    assign_handle!(Profile.generate_unique_handle("member-#{SecureRandom.hex(6)}"))
+    profile.update!(handle: Profile.generate_unique_handle("member-#{SecureRandom.hex(6)}"))
   end
 
   private
@@ -149,12 +151,7 @@ class BrandClaim < ApplicationRecord
       previous.events.create!(status: "expired", actor: reviewer, note: "Replaced by renewal ##{id}.")
     end
     transition!("approved", reviewer, note: note, expires_at: 1.year.from_now)
-    assign_handle!(handle) unless profile.handle == handle
-  end
-
-  def assign_handle!(new_handle)
-    Referrals.preserve_for_rename!(profile, new_handle)
-    profile.update!(handle: new_handle)
+    profile.update!(handle: handle) unless profile.handle == handle
   end
 
   def check_pending!(expected)

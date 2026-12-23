@@ -168,7 +168,7 @@ class Post < ApplicationRecord
     raise ArgumentError, "Only a published post can be pinned." unless published?
 
     transaction do
-      profile.lock!
+      profile.lock!("FOR NO KEY UPDATE")
       pinned = profile.posts.where.not(id: id).where.not(pinned_at: nil)
       raise ArgumentError, "You can pin up to #{MAX_PINNED} posts. Unpin one first." if pinned.count >= MAX_PINNED
 
@@ -184,10 +184,14 @@ class Post < ApplicationRecord
   def ensure_link!
     return link if link
 
-    made = Link.create!(user: user, original_url: profile.public_url, title: link_title)
-    update_columns(link_id: made.id, code: made.lookup_code, updated_at: Time.current)
-    made.update_column(:original_url, page_url)
-    made
+    # Reload the handle and serialize with renames until the link is visible.
+    # Other new posts can still take their foreign key locks on this profile.
+    profile.with_lock("FOR NO KEY UPDATE") do
+      made = Link.create!(user: user, original_url: profile.public_url, title: link_title)
+      update_columns(link_id: made.id, code: made.lookup_code, updated_at: Time.current)
+      made.update_column(:original_url, page_url)
+      made
+    end
   end
 
   def link_title

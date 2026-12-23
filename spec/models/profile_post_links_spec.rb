@@ -5,6 +5,21 @@ RSpec.describe Profile, type: :model do
     let(:owner) { create(:user, email: "brandteam@microsoft.com", email_verified_at: Time.current) }
     let(:profile) { make_poster(owner, handle: "studio.news") }
 
+    it "refreshes the cached handle before creating links for drafts loaded before a rename" do
+      drafts = Array.new(2) { profile.posts.create!(user: owner, caption: "News") }
+      drafts.each { |post| expect(post.profile.handle).to eq("studio.news") }
+      renamed = Profile.find(profile.id)
+      renamed.update!(handle: "studio-new")
+
+      drafts.first.publish!
+      drafts.last.schedule!(1.day.from_now)
+
+      drafts.each do |post|
+        expect(post.link.reload.original_url).to eq("#{renamed.public_url}/p/#{post.code}")
+        expect(post.page_url).to eq(post.link.original_url)
+      end
+    end
+
     it "keeps the same short URL and QR tracking through approval and withdrawal" do
       post = publish_post(profile, photos: 0)
       link = post.link

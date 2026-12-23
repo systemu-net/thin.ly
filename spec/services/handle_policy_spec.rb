@@ -28,11 +28,22 @@ RSpec.describe HandlePolicy do
       expect(described_class.protected_brand("ko-fi").handle).to eq("kofi")
     end
 
+    it "matches each digit against the corresponding brand or authority letter independently" do
+      %w[1inked1n 1inked1n-42 1inked1n-off1c1a1].each do |handle|
+        expect(described_class.protected_brand(handle)).to eq(ProtectedBrand.match("linkedin")), handle
+      end
+      expect(described_class.protected_brand("off1cial-orac1e")).to eq(ProtectedBrand.match("oracle"))
+      expect(described_class.protected_brand("0ff1ce365")).to eq(ProtectedBrand.match("office365"))
+      expect(described_class.protected_brand("6oo91e")).to eq(ProtectedBrand.match("google"))
+      expect(described_class.protected_brand("iinkedln")).to be_nil
+      expect(described_class.protected_brand("1" * 30)).to be_nil
+    end
+
     it "limits ambiguous terms to exact normalized names and authority roles" do
       %w[apple a.p.p.l.e apple_support official.apple line help-line].each do |handle|
         expect(described_class.protected_brand(handle)).to be_present, handle
       end
-      %w[apple1 apple_2026 4pple line123 l1ne].each do |handle|
+      %w[apple1 apple_2026 4pple line123 l1ne eu2026 eurika].each do |handle|
         expect(described_class.protected_brand(handle)).to be_nil, handle
       end
     end
