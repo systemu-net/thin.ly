@@ -21,6 +21,48 @@ RSpec.describe Referrals do
     ActionMailer::Base.deliveries.clear
   end
 
+  describe ".preserve_for_rename!" do
+    def rename(profile, handle)
+      described_class.preserve_for_rename!(profile, handle)
+      profile.update!(handle: handle)
+    end
+
+    it "keeps signups with the original profile across assignment, release and reuse" do
+      original = referred_customer
+      unmatched = referred_customer(ref: "lena-studio")
+      rename(lena.profile, "lena-studio")
+      expect(described_class.referrer_of(unmatched.reload)).to be_nil
+      expect(described_class.summary(lena)).to include(friends_signed_up: 1)
+
+      during = referred_customer(ref: "Lena-Studio")
+      rename(lena.profile, "member-lena")
+      successor = create(:user)
+      rename(successor.profile, "lena-studio")
+      replacement = create(:user)
+      replacement.profile.update!(handle: "lena")
+      fresh = referred_customer(ref: "lena-studio")
+
+      expect(described_class.referrer_of(original.reload)).to eq(lena)
+      expect(described_class.referrer_of(during.reload)).to eq(lena)
+      expect(described_class.referrer_of(unmatched.reload)).to be_nil
+      expect(described_class.referrer_of(fresh)).to eq(successor)
+      expect(SignupAttribution.ref_of(during)).to eq("Lena-Studio")
+      first_payment(original)
+      expect(described_class.summary(lena)).to include(friends_signed_up: 2, friends_paying: 1)
+      expect(described_class.summary(successor)).to include(friends_signed_up: 1, friends_paying: 0)
+      expect(described_class.summary(replacement)).to include(friends_signed_up: 0)
+    end
+
+    it "does not let signup input select the referring profile" do
+      friend = create(:user)
+      forged = { "referral_profile_id" => create(:user).profile.id }
+      SignupAttribution.stamp!(friend, forged.merge("params" => forged.merge("ref" => lena.profile.handle)))
+      expect(described_class.referrer_of(friend.reload)).to eq(lena)
+      rename(lena.profile, "lena-studio")
+      expect(described_class.referrer_of(friend.reload)).to eq(lena)
+    end
+  end
+
   it "credits both people $10 when the friend makes a first payment, and only then" do
     friend = referred_customer
     lena

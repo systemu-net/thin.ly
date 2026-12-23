@@ -68,6 +68,29 @@ RSpec.describe "Api::V1::Profile (owner)", type: :request do
       expect(JSON.parse(response.body)["errors"].join).to match(/reserved/)
     end
 
+    it "rejects an impersonating rename without saving the rest of the patch" do
+      original = profile.handle
+      patch "/api/v1/profile", params: { profile: { handle: "msft-support", bio: "New bio" } },
+        headers: auth_headers(user), as: :json
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["errors"].join).to match(/protected/)
+      expect(profile.reload).to have_attributes(handle: original, bio: nil)
+    end
+
+    it "reloads under lock when approval has replaced the handle in a stale editor" do
+      stale = Profile.find(profile.id)
+      allow_any_instance_of(Api::V1::ProfilesController).to receive(:current_profile).and_return(stale)
+      allow_any_instance_of(Profile).to receive(:approved_brand).and_return(ProtectedBrand.match("microsoft"))
+      profile.update!(handle: "microsoft")
+      expect(stale).to receive(:lock!).and_call_original
+
+      patch "/api/v1/profile", params: { profile: { handle: stale.handle } }, headers: auth_headers(user), as: :json
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(profile.reload.handle).to eq("microsoft")
+    end
+
     it "rejects an invalid accent" do
       patch "/api/v1/profile",
         params: { profile: { accent: "neon" } }.to_json,
@@ -106,6 +129,16 @@ RSpec.describe "Api::V1::Profile (owner)", type: :request do
 
     it "treats the owner's current handle as available" do
       expect(check(profile.handle)).to include("available" => true)
+    end
+
+    it "keeps an approved owner's current name available but locks all alternatives" do
+      allow_any_instance_of(Profile).to receive(:approved_brand).and_return(ProtectedBrand.match("microsoft"))
+      profile.update!(handle: "microsoft")
+
+      expect(check("@Microsoft")).to eq("handle" => "microsoft", "available" => true, "reason" => nil)
+      %w[msft mirabaker].each do |handle|
+        expect(check(handle)).to eq("handle" => handle, "available" => false, "reason" => "locked")
+      end
     end
 
     it "rejects reserved, taken, too-short and invalid handles" do

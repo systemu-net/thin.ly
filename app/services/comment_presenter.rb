@@ -24,7 +24,8 @@ module CommentPresenter
         name: name_of(user),
         handle: profile&.handle,
         avatar_url: user.avatar.present? ? user.avatar.url : nil,
-        verified: creator ? creator_verified : profile&.verified? == true,
+        verified: creator ? creator_verified : profile&.verified_badge? == true,
+        official_organization: profile&.official_brand&.name,
         creator: creator,
         href: profile&.is_public? && profile.handle.present? ? "/@#{profile.handle}" : nil
       },

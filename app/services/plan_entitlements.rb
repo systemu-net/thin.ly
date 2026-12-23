@@ -127,7 +127,7 @@ module PlanEntitlements
     free = LIMITS.fetch("free")
     mine = LIMITS.fetch(current)
     free_links = Plan::DEFAULT_PLAN[:links]
-    perks = [ "the verified badge on your page" ]
+    perks = [ "the Premium badge on your page" ]
     links = user.plan&.links.to_i
     perks << "#{links} new links a month (Free has #{free_links})" if links > free_links
     perks << "#{mine[:ai_runs]} AI copy runs a month (Free has #{free[:ai_runs]})" if mine[:ai_runs] > free[:ai_runs]

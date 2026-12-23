@@ -1,3 +1,8 @@
+brand_claim_expiry:
+  cron: "17 * * * *"
+  class: "BrandClaimExpiryJob"
+  queue: default
+
 governance:
   cron: "*/1 * * * *" # At every minute
   class: "LinkLifecycleManagerJob"

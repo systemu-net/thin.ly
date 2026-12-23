@@ -179,6 +179,7 @@ module PostComments
 
   def listing(scope, limit)
     rows, cursor = CursorPaging.page(scope.limit(limit + 1).to_a, limit) { |last| CursorPaging.encode(last.created_at, last.id) }
+    VerifiedBadges.preload(rows.map { |comment| comment.user.profile })
     { comments: rows, next_cursor: cursor }
   end
 end

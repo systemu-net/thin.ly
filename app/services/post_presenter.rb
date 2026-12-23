@@ -153,7 +153,8 @@ module PostPresenter
       handle: profile.handle,
       display_name: profile.display_name.presence || profile.handle,
       avatar_url: avatar.present? ? avatar.url : nil,
-      verified: profile.verified_badge?
+      verified: profile.verified_badge?,
+      official_organization: profile.official_brand&.name
     }
   end
 

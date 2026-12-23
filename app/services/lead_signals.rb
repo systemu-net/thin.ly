@@ -117,7 +117,7 @@ module LeadSignals
     {
       plan: "creator", interval: "month",
       why: "Your links are getting real traffic.",
-      offer: "Creator adds 30 days of click history, city and device detail and the verified badge for #{money(PlanCatalog.price_cents("creator", "month"))} a month."
+      offer: "Creator adds 30 days of click history, city and device detail and the Premium badge for #{money(PlanCatalog.price_cents("creator", "month"))} a month."
     }
   end
 

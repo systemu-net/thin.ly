@@ -62,17 +62,56 @@ RSpec.describe Profile, type: :model do
       expect(build(:profile, handle: "a" * 31)).not_to be_valid
     end
 
-    it "rejects reserved handles (routes, roles, RFC mailboxes, brands)" do
-      %w[admin support billing postmaster api null google paypal instagram linktree anthropic thinly].each do |reserved|
+    it "reserves routes, roles, RFC mailboxes and brands without an enrolled domain" do
+      %w[admin support billing postmaster api null google paypal instagram linktree thinly].each do |reserved|
         profile = build(:profile, handle: reserved)
         expect(profile).not_to be_valid, "expected '#{reserved}' to be reserved"
         expect(profile.errors[:handle]).to include("is reserved")
       end
     end
 
-    it "loads a substantial blocklist from config/reserved_handles.txt" do
+    it "keeps the literal blocklist, canonical handles and original aliases in the reservation set" do
       expect(Profile::RESERVED_HANDLES.size).to be > 800
       expect(Profile::RESERVED_HANDLES).to be_a(Set)
+      expect(Profile::RESERVED_HANDLES).to include("admin", "anthropic", "microsoft", "msft", "ko-fi")
+    end
+
+    it "does not consult approvals on creation or grant a protected name to a new profile" do
+      profile = Profile.new(user: build(:user), handle: " @Anthropic ")
+      expect(profile).not_to receive(:approved_brand)
+      expect(profile).not_to be_valid
+      expect(profile.errors[:handle]).to include("is protected")
+    end
+
+    it "permits only the exact canonical handle for a matching approval and keeps it locked" do
+      profile = create(:user).profile
+      allow(profile).to receive(:approved_brand).and_return(ProtectedBrand.match("microsoft"))
+      %w[msft micro.soft microsoft1 microsoft-support anthropic].each do |handle|
+        expect(profile.update(handle: handle)).to be(false), handle
+      end
+      profile.update!(handle: "microsoft")
+      expect(profile.official_brand).to be_nil
+      expect(profile.update(handle: "independentname")).to be(false)
+      expect(profile.errors[:handle].join).to match(/cannot be changed/)
+      expect(profile.reload.handle).to eq("microsoft")
+    end
+
+    it "allows unrelated edits to a legacy protected profile without checking approval" do
+      profile = create(:user).profile
+      profile.update_column(:handle, "microsoft")
+      expect(profile).not_to receive(:approved_brand)
+      profile.update!(bio: "Updated", handle: " @Microsoft ")
+      profile.update!(published_at: Time.current)
+      expect(profile.reload).to have_attributes(handle: "microsoft", bio: "Updated")
+      expect(profile).to be_published
+    end
+
+    it "lets a legacy holder leave a protected name but not reclaim it" do
+      profile = create(:user).profile
+      profile.update_column(:handle, "microsoft")
+      profile.update!(handle: "mirabaker")
+      expect(profile.update(handle: "microsoft")).to be(false)
+      expect(profile.errors[:handle]).to include("is protected")
     end
 
     it "is unique case-insensitively" do
@@ -152,5 +191,12 @@ RSpec.describe Profile, type: :model do
       expect(u1.profile.handle).to be_present
       expect(u1.profile.handle).not_to eq(u2.profile.handle)
     end
+  end
+
+  it "withdraws claims for the existing profile only when the user's email changes" do
+    user = create(:user)
+    expect(BrandClaim).to receive(:withdraw_for!).with(user.profile).once
+    user.update!(email: "changed@example.com")
+    user.update!(email_verified_at: Time.current)
   end
 end
