@@ -1,7 +1,7 @@
 # Which accounts put a photo of their own on their page. Every account starts
 # with a generated pattern for a photo (User#generate_default_avatar), stored
-# under the same name an upload is, so an upload marks users.avatar_uploaded_at
-# (Api::V1::UsersController#update_avatar) and Home's setup steps go by that
+# by the same uploader, so an upload marks users.avatar_uploaded_at
+# (User#record_avatar_change) and Home's setup steps go by that
 # mark (PageSetup). The mark exists since 2026-11-28; .backfill! sets it, once,
 # for the photos uploaded before:
 #

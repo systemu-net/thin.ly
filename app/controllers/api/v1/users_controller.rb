@@ -26,9 +26,6 @@ module Api
 
         if avatar_param.present?
           current_user.avatar = avatar_param
-          # A photo of their own, not the starting pattern (Home's setup steps).
-          current_user.avatar_uploaded_at = Time.current
-
           if current_user.save
             render json: {
               message: "Avatar uploaded successfully",
@@ -47,9 +44,9 @@ module Api
       # DELETE /api/v1/user/avatar
       def destroy_avatar
         if current_user.avatar.present?
-          current_user.remove_avatar!
-          current_user.avatar_uploaded_at = nil
-          current_user.save
+          unless current_user.update(remove_avatar: true)
+            return render json: { errors: current_user.errors.full_messages }, status: :unprocessable_content
+          end
           render json: { message: "Avatar removed successfully" }, status: :ok
         else
           render json: { error: "No avatar to remove" }, status: :unprocessable_content

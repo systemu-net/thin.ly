@@ -64,10 +64,7 @@ FactoryBot.define do
     trait :with_generated_avatar do
       # Allow avatar generation for this user
       after(:build) do |user|
-        user.define_singleton_method(:generate_default_avatar) do
-          generator = JdenticonGenerator.new(user.email)
-          user.avatar = generator.generate
-        end
+        user.singleton_class.remove_method(:generate_default_avatar)
       end
     end
   end

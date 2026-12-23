@@ -20,6 +20,7 @@ else
   # owner always sees theirs, and the switch (phase 4).
   json.followers_count(@profile.show_followers? || @is_owner ? @profile.followers_count : nil)
   json.show_followers @profile.show_followers? if @is_owner
+  json.show_photo_history @profile.show_photo_history? if @is_owner
   # The owner's hidden words and what they're holding; never anyone else's to see.
   if @is_owner
     json.hidden_words @profile.hidden_words

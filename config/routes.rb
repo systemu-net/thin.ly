@@ -126,6 +126,7 @@ Rails.application.routes.draw do
       # Owner's public @handle profile (link-in-bio). Singular resource — the
       # current user has exactly one profile.
       resource :profile, only: %i[show update], controller: "profiles" do
+        delete "photos/:id", to: "profile_photos#destroy", constraints: { id: /\d+/ }
         post :publish
         # The cover photo across the top of the page: { media_id } of an uploaded photo.
         put :cover, action: :update_cover
@@ -171,6 +172,7 @@ Rails.application.routes.draw do
       # Creator pages, phase 2: the grid, one post, a view, a post's QR code,
       # and one highlight — as visitors see them.
       scope "profiles/:handle", constraints: { handle: /[a-z0-9_.\-]+/i, code: /[A-Za-z0-9]+/ } do
+        get "photos", to: "profile_photos#index"
         get  "posts",                  to: "public_posts#index",     as: :profile_posts
         get  "posts/:code",            to: "public_posts#show",      as: :profile_post
         post "posts/:code/view",       to: "public_posts#view",      as: :profile_post_view

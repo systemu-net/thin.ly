@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000009) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_23_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -767,6 +767,16 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000009) do
     t.index ["profile_id"], name: "index_profile_links_on_profile_id"
   end
 
+  create_table "profile_photos", force: :cascade do |t|
+    t.bigint "user_id", null: false
+    t.string "storage_key", null: false
+    t.datetime "uploaded_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index ["storage_key"], name: "index_profile_photos_on_storage_key", unique: true
+    t.index ["user_id", "id"], name: "index_profile_photos_on_user_id_and_id"
+  end
+
   create_table "profiles", force: :cascade do |t|
     t.bigint "user_id", null: false
     t.string "handle", null: false
@@ -1195,6 +1205,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000009) do
   add_foreign_key "posts", "users", on_delete: :cascade
   add_foreign_key "profile_links", "links"
   add_foreign_key "profile_links", "profiles"
+  add_foreign_key "profile_photos", "users"
   add_foreign_key "profiles", "media_assets", column: "cover_media_asset_id", on_delete: :nullify
   add_foreign_key "profiles", "users"
   add_foreign_key "qr_codes", "links"
