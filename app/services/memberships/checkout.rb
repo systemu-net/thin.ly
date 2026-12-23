@@ -33,6 +33,9 @@ module Memberships
       account = @creator.creator_account
       tier, amount, interval = choose(page)
       membership = build(tier, amount, interval, page)
+      if unlock_post? && !(PublicPosts.visible?(@profile) && membership.post&.members_only? && membership.covers?(membership.post))
+        raise Invalid, "This offer no longer opens the post. Refresh the post to see what's available."
+      end
       membership.save!
       session = create_session(membership, tier, page, account)
       membership.update!(stripe_checkout_session_id: session.id)
@@ -40,6 +43,9 @@ module Memberships
     end
 
     private
+
+    # A post code alone is also used for attribution on ordinary profile joins.
+    def unlock_post? = @params[:unlock_post] == true
 
     def choose(page)
       if @params[:tier_id].present?
@@ -66,7 +72,7 @@ module Memberships
         amount_cents: amount, currency: tier&.currency || page.currency, interval: interval,
         platform_fee_bps: PlanEntitlements.support_fee(@creator)[:bps],
         click: click, link: link, link_campaign_id: link&.link_campaign_id, campaign_channel_id: link&.campaign_channel_id,
-        post: @profile.posts.published.find_by(code: @params[:post_code].to_s.presence),
+        post: (@profile.posts.published.find_by(code: @params[:post_code].to_s) if @params[:post_code].present?),
         utm: clean_utm, referrer: @params[:referrer].to_s.squish.first(500).presence
       )
     end
@@ -90,14 +96,15 @@ module Memberships
           }
         end
 
+      path = unlock_post? ? "#{membership.post.page_path}?unlock" : "/@#{@profile.handle}?membership"
       params = {
         mode: "subscription",
         line_items: [ line_item ],
         client_reference_id: membership.id.to_s,
         metadata: metadata,
         subscription_data: subscription_data,
-        success_url: "#{SupportPayments.app_host}/@#{@profile.handle}?membership=success&session_id={CHECKOUT_SESSION_ID}",
-        cancel_url: "#{SupportPayments.app_host}/@#{@profile.handle}?membership=cancelled"
+        success_url: "#{SupportPayments.app_host}#{path}=success&session_id={CHECKOUT_SESSION_ID}",
+        cancel_url: "#{SupportPayments.app_host}#{path}=cancelled"
       }
       # The same Stripe customer for the same person on this creator's account.
       earlier = @profile.memberships.where(member_user_id: @member.id).where.not(stripe_customer_id: nil).order(:id).last

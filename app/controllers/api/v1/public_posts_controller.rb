@@ -33,8 +33,9 @@ module Api
       # Phase 4: with what this visitor has done (liked, saved, following) and
       # whether they may comment.
       def show
+        support = SupportPayments::PublicBlock.card(@profile) if params[:with] == "support" || !access.can_see?(@post)
         post = PostPresenter.full(
-          @post, profile: @profile, neighbours: PublicPosts.neighbours(@profile, @post), access: access,
+          @post, profile: @profile, neighbours: PublicPosts.neighbours(@profile, @post), access: access, support: support,
           state: Engagement.states_for([ @post ], current_user)[@post.id], comment_rule: engagement.comment_rule
         )
         # A writer's own held comments count for them, as if they went through.
@@ -42,7 +43,7 @@ module Api
         # Phase 6: opened away from the creator's page (a #tag's), the post
         # brings what supporting them takes; nil when they aren't taking any.
         # Their own page sends it once, with the page.
-        post[:author][:support] = SupportPayments::PublicBlock.card(@profile) if params[:with] == "support"
+        post[:author][:support] = support if params[:with] == "support"
         render json: { post: post }
       end
 

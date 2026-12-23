@@ -30,9 +30,15 @@ module Api
         profiles = rows.map(&:profile).uniq
         VerifiedBadges.preload(profiles)
         cards = SupportPayments::PublicBlock.cards_for(profiles)
+        # Only all-member and retired-tier posts need a search for a qualifying tier.
+        offers = rows.select do |post|
+          cards.key?(post.profile_id) && !post.min_tier&.active? && !batch.access_for(post.profile).can_see?(post)
+        end
+        ActiveRecord::Associations::Preloader.new(records: offers.map(&:profile).uniq, associations: :membership_tiers).call
         render json: {
           posts: rows.map do |post|
             shown = PostPresenter.full(post, profile: post.profile, access: batch.access_for(post.profile),
+                                             support: cards[post.profile_id],
                                              state: states[post.id], comment_rule: batch.engagement_for(post).comment_rule)
             shown[:author][:support] = cards[post.profile_id]
             shown

@@ -87,8 +87,11 @@ class Membership < ApplicationRecord
 
   # Does this membership open a members-only post? Its own tier always does;
   # otherwise anything worth as much a month as the tier the post asks for.
-  def unlocks?(post)
-    return false unless current? && post.profile_id == profile_id
+  def unlocks?(post) = current? && covers?(post)
+
+  # Check a proposed purchase against the same floor before opening Checkout.
+  def covers?(post)
+    return false unless post.profile_id == profile_id
     return true if post.min_tier_id.nil? || post.min_tier_id == tier_id
 
     monthly_cents >= post.min_tier.monthly_cents

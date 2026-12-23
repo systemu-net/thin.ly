@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000008) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000009) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -730,6 +730,7 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000008) do
     t.string "comments_mode", default: "everyone", null: false
     t.datetime "schedule_when_ready_at"
     t.bigint "members_notified_through"
+    t.string "public_preview", limit: 160
     t.index ["code"], name: "index_posts_on_code", unique: true, where: "(code IS NOT NULL)"
     t.index ["link_id"], name: "index_posts_on_link_id", unique: true
     t.index ["min_tier_id"], name: "index_posts_on_min_tier_id"
