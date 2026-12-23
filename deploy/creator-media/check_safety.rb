@@ -10,19 +10,24 @@ unless recovery&.enabled? && recovery.klass == "MediaSafetyRecoveryJob" && recov
 end
 missing << "outstanding media cases" if MediaSafetyCase.incomplete.exists?
 puts "Global photo intake: #{MediaStorage.photo_uploads_enabled? ? 'enabled' : 'disabled'}"
-if ChildSafety.manual_review?
+if (mode = ChildSafety.pilot_mode)
   grants = Profile.where("features @> ?", [ "photo_uploads" ].to_json).count
-  pending = MediaAsset.where(status: "held").where("moderation->>'review_mode' = 'manual_review'")
-  puts "Manual review: #{grants} grants, #{pending.count} waiting for review"
+  pending = MediaAsset.where(status: "held").where("moderation->>'review_mode' = ?", mode)
+  puts "#{mode}: #{grants} upload grants, #{pending.count} waiting for review"
   puts "Pilot switch: #{ENV['MEDIA_UPLOADS_ENABLED'] == 'true' ? 'on' : 'off'}"
   if ARGV.first.present?
     user = Profile.find_by_handle(ARGV.first)&.user
-    missing << "eligible pilot creator" unless MediaStorage.pilot_creator?(user)
+    profile = MediaStorage.pilot_profile(user)
+    missing << "eligible pilot creator" unless profile
     puts "Selected creator intake: #{MediaStorage.photo_uploads_enabled?(user) ? 'enabled' : 'disabled'}"
+    automatic = mode == "hybrid" && profile&.feature?(:photo_auto_approval)
+    puts "Selected creator policy: #{automatic ? 'auto-approve after both checks pass' : 'manual review'}" if profile
   end
 elsif ARGV.first.present?
-  missing << "manual_review mode for creator-specific check"
+  missing << "pilot mode for creator-specific check"
 end
+pending = MediaAsset.where(status: %w[uploaded processing held]).where("moderation->>'review_mode' IS DISTINCT FROM ?", ChildSafety.pilot_mode)
+missing << "pending photos from another mode (#{pending.count})" if pending.exists?
 puts "Global creator flags: #{Profile.features_for_everyone.join(', ').presence || 'none'}"
 abort "NOT READY: #{missing.join(', ')}" if missing.any?
 

@@ -67,6 +67,28 @@ RSpec.describe ChildSafety do
       expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
     end
 
+    it "requires Hive, Rekognition and a personal upload grant in hybrid mode" do
+      creator = make_poster.user
+      ENV.update("CHILD_SAFETY_PROVIDER" => "hybrid", "MEDIA_REGION" => "us-east-1",
+                 "CREATOR_FEATURES" => "posts,photo_uploads,photo_auto_approval")
+      expect(MediaStorage.photo_uploads_enabled?).to be(false)
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+      expect { creator.profile.enable_feature!(:photo_auto_approval) }.to raise_error(ArgumentError)
+      creator.profile.enable_feature!(:photo_uploads)
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(true)
+      expect(creator.profile.feature?(:photo_auto_approval)).to be(false)
+      creator.profile.enable_feature!(:photo_auto_approval)
+      %w[HIVE_CSA_PROJECT_ID HIVE_CSA_API_KEY MEDIA_REGION CHILD_SAFETY_RUNBOOK_APPROVED].each do |key|
+        value = ENV.delete(key)
+        expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false), "missing #{key}"
+        ENV[key] = value
+      end
+      ENV["MEDIA_MODERATION"] = "off"
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+      creator.profile.disable_feature!(:photo_uploads)
+      expect(creator.profile.feature?(:photo_auto_approval)).to be(false)
+    end
+
     it "ignores a global pilot flag and requires an approved creator with posts enabled" do
       creator = create(:user)
       ENV.update("CHILD_SAFETY_PROVIDER" => "manual_review", "MEDIA_REGION" => "us-east-1",

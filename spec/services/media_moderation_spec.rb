@@ -24,7 +24,8 @@ RSpec.describe MediaModeration do
     after { FileUtils.rm_rf(dir) }
 
     def labels(*list)
-      client.stub_responses(:detect_moderation_labels, { moderation_labels: list.map { |name, parent, confidence| { name: name, parent_name: parent, confidence: confidence } } })
+      client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0",
+        moderation_labels: list.map { |name, parent, confidence| { name: name, parent_name: parent, confidence: confidence } } })
     end
 
     it "holds a photo with a label in a held category at 80% or more, and says why" do
@@ -43,8 +44,15 @@ RSpec.describe MediaModeration do
     end
 
     it "does not interpret a partial label as a clean result" do
-      client.stub_responses(:detect_moderation_labels, { moderation_labels: [ { name: "Violence" } ] })
+      client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence" } ] })
       expect { described_class.new(client: client).check(photo) }.to raise_error(ChildSafety::Unavailable)
+    end
+
+    it "requires a complete response even when there are no flags" do
+      [ { moderation_model_version: "7.0" }, { moderation_labels: [] } ].each do |result|
+        client.stub_responses(:detect_moderation_labels, result)
+        expect { described_class.new(client: client).check(photo) }.to raise_error(ChildSafety::Unavailable)
+      end
     end
 
     it "sends Rekognition a JPEG, which is what it reads" do
@@ -52,7 +60,7 @@ RSpec.describe MediaModeration do
       sent = nil
       client.stub_responses(:detect_moderation_labels, lambda { |context|
         sent = context.params.dig(:image, :bytes)
-        { moderation_labels: [] }
+        { moderation_model_version: "7.0", moderation_labels: [] }
       })
 
       described_class.new(client: client).check(photo)

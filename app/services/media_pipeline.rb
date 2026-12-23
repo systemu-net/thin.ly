@@ -8,7 +8,7 @@
 #   grid        the 4:5 tile, cropped around the focal point (centre by default)
 #   placeholder a ~16 px blurred WebP as a data URI, shown while the rest loads
 #
-# Pilot originals stay private until a decision so a responder can preserve
+# Held pilot originals stay private until a decision so a responder can preserve
 # evidence. Reviewers only receive a normalized, metadata-stripped variant.
 #
 # ImageMagick reads untrusted files here, so the reader is chosen from the
@@ -65,22 +65,23 @@ class MediaPipeline
       end
       safety = ChildSafety.check(master)
       case safety
-      when ChildSafety::HiveCombined::Signal
+      when ChildSafety::Signal
         incident = MediaSafetyCase.open!(asset, safety)
         incident.respond!(storage: storage, source: source)
         return MediaAsset.find_by(id: asset.id)
       when :clear, :hold, :manual_review
-        if safety == :manual_review && !moderation.is_a?(MediaModeration::Rekognition)
+        if Rails.env.production? && !moderation.is_a?(MediaModeration::Rekognition)
           raise ChildSafety::Unavailable, "Rekognition required"
         end
         decision, labels = verdict_of(moderation.check(master))
         raise ChildSafety::Unavailable, "Invalid moderation result" unless %i[ok hold].include?(decision)
 
         audit = { "labels" => labels, "by" => moderation.class.name&.demodulize, "at" => Time.current.iso8601 }.compact
-        if safety == :manual_review
-          audit.merge!("review_mode" => "manual_review", "rekognition_decision" => decision.to_s)
+        if asset.pilot?
+          audit.merge!(asset.moderation.slice("review_mode", "auto_eligible"))
+          audit.merge!("rekognition_decision" => decision.to_s, "child_safety_decision" => safety.to_s)
         end
-        decision = :hold unless safety == :clear
+        decision = :hold unless safety == :clear && !asset.manual_review?
       else
         raise ChildSafety::Unavailable, "Invalid photo check"
       end
@@ -105,6 +106,11 @@ class MediaPipeline
       asset.with_lock do
         raise ChildSafety::Unavailable, "Photo processing paused" unless asset.processing_allowed?
 
+        if asset.hybrid?
+          trusted = asset.trusted_for_release?
+          decision = :hold unless trusted
+          audit["auto_approved"] = decision == :ok
+        end
         stored = store(variants, held: decision == :hold)
         asset.update!(
           status: decision == :hold ? "held" : "ready",
@@ -117,7 +123,7 @@ class MediaPipeline
         )
       end
     end
-    storage.delete(asset.upload_key) unless asset.manual_review?
+    storage.delete(asset.upload_key) unless asset.pilot?
     asset
   rescue ActiveRecord::RecordNotFound => e
     raise unless e.model == MediaAsset.name

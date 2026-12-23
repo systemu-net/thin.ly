@@ -50,6 +50,9 @@ module MediaModeration
 
     def check(path)
       response = client.detect_moderation_labels(image: { bytes: jpeg(path) }, min_confidence: 50)
+      unless response.moderation_labels.is_a?(Array) && response.moderation_model_version.present?
+        raise ChildSafety::Unavailable, "Incomplete Rekognition result"
+      end
       labels = response.moderation_labels.map do |label|
         unless label.name.present? && label.confidence.is_a?(Numeric) && label.confidence.between?(0, 100)
           raise ChildSafety::Unavailable, "Invalid Rekognition label"

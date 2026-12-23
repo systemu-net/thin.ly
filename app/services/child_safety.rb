@@ -3,11 +3,18 @@
 module ChildSafety
   class Unavailable < StandardError; end
   Signal = Data.define(:kind, :reference)
+  PILOT_MODES = %w[manual_review hybrid].freeze
+  HIVE_MODES = %w[hive_combined hybrid].freeze
 
   module_function
 
+  def pilot_mode
+    provider = ENV["CHILD_SAFETY_PROVIDER"]
+    provider if Rails.env.production? && PILOT_MODES.include?(provider)
+  end
+
   def manual_review?
-    Rails.env.production? && ENV["CHILD_SAFETY_PROVIDER"] == "manual_review"
+    pilot_mode == "manual_review"
   end
 
   def responder_ids
@@ -27,15 +34,13 @@ module ChildSafety
     missing = []
     missing << "MEDIA_BUCKET" if ENV["MEDIA_BUCKET"].blank?
     missing << "MEDIA_MODERATION" unless [ nil, "rekognition" ].include?(ENV["MEDIA_MODERATION"].presence)
-    case ENV["CHILD_SAFETY_PROVIDER"]
-    when "hive_combined"
+    if HIVE_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"])
       missing << "HIVE_CSA_PROJECT_ID" unless ENV["HIVE_CSA_PROJECT_ID"].to_s.match?(/\A[\w-]+\z/)
       missing << "HIVE_CSA_API_KEY" if ENV["HIVE_CSA_API_KEY"].blank?
-    when "manual_review"
-      missing << "MEDIA_REGION" unless ENV["MEDIA_REGION"] == "us-east-1"
-    else
+    elsif ENV["CHILD_SAFETY_PROVIDER"] != "manual_review"
       missing << "CHILD_SAFETY_PROVIDER"
     end
+    missing << "MEDIA_REGION" if PILOT_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"]) && ENV["MEDIA_REGION"] != "us-east-1"
     missing << "CHILD_SAFETY_EMAIL" unless contact
     ids = responder_ids
     missing << "CHILD_SAFETY_ADMIN_IDS" unless ids.size >= 2 && User.where(role: "admin", id: ids).count == ids.size
@@ -51,7 +56,7 @@ module ChildSafety
   def check(path)
     return :clear unless Rails.env.production?
     return :manual_review if manual_review?
-    raise Unavailable, "Unknown photo check" unless ENV["CHILD_SAFETY_PROVIDER"] == "hive_combined"
+    raise Unavailable, "Unknown photo check" unless HIVE_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"])
 
     HiveCombined.new.check(path)
   end

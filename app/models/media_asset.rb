@@ -94,7 +94,9 @@ class MediaAsset < ApplicationRecord
   validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_IMAGE_BYTES }, on: :create
 
   before_validation :assign_token, on: :create
-  before_create :mark_manual_review, if: -> { ChildSafety.manual_review? }
+  before_create :record_pilot_policy, if: -> { ChildSafety.pilot_mode }
+  # Commit the cleanup with either type of approval, never before it.
+  after_update :queue_approved_original, if: -> { saved_change_to_status? && ready? && pilot? }
   before_destroy :record_file_cleanup
 
   scope :stale_uploads, ->(before = 1.day.ago) { where(status: %w[uploading failed]).where("created_at < ?", before) }
@@ -102,12 +104,14 @@ class MediaAsset < ApplicationRecord
   # photo is never in a post, and stays.
   scope :never_posted, lambda { |before = 2.days.ago|
     where(post_id: nil).where.not(status: %w[uploading failed]).where("created_at < ?", before)
-      .where("status != 'held' OR moderation->>'review_mode' IS DISTINCT FROM 'manual_review'")
+      .where("status != 'held' OR moderation->>'review_mode' IS NULL")
       .where.not(id: Profile.where.not(cover_media_asset_id: nil).select(:cover_media_asset_id))
   }
 
   def ready? = status == "ready"
   def held? = status == "held"
+  def pilot? = moderation["review_mode"].present?
+  def hybrid? = moderation["review_mode"] == "hybrid"
   def manual_review? = moderation["review_mode"] == "manual_review"
   def private? = visibility == "private"
   # The wide photo across the top of a creator's page (Profile#cover_media_asset).
@@ -116,7 +120,15 @@ class MediaAsset < ApplicationRecord
   # A queued pilot upload must never graduate to automatic approval on a
   # worker running a different configuration.
   def processing_allowed?
-    (!manual_review? || ChildSafety.manual_review?) && MediaStorage.photo_uploads_enabled?(user)
+    moderation["review_mode"] == ChildSafety.pilot_mode && MediaStorage.photo_uploads_enabled?(user)
+  end
+
+  # Called under the asset lock just before placement. Serialize with grant
+  # changes, without holding the creator's row during either provider call.
+  def trusted_for_release?
+    return false unless hybrid? && moderation["auto_eligible"] == true
+
+    MediaStorage.pilot_profile(user, lock: true)&.feature?(:photo_auto_approval)
   end
 
   # Where the eye goes, 0..1 from the top-left: the grid tile is cut around it
@@ -162,7 +174,7 @@ class MediaAsset < ApplicationRecord
     queue = where(status: "held").where.not(user_id: reviewer.id)
     return queue if ChildSafety.responder_ids.include?(reviewer.id)
 
-    queue.where("moderation->>'review_mode' IS DISTINCT FROM 'manual_review'")
+    queue.where("moderation->>'review_mode' IS NULL")
   end
 
   def review!(decision, reviewer:)
@@ -172,14 +184,14 @@ class MediaAsset < ApplicationRecord
       audit = moderation.merge("reviewed_by" => reviewer.id, "reviewed_at" => Time.current.iso8601)
       case decision
       when "allow"
-        next false if manual_review? && (!processing_allowed? || !%w[ok hold].include?(moderation["rekognition_decision"]))
+        next false if pilot? && (!processing_allowed? || !%w[ok hold].include?(moderation["rekognition_decision"]))
+        next false if hybrid? && !%w[clear hold].include?(moderation["child_safety_decision"])
 
         update!(status: "ready", moderation: audit.merge("decision" => "allowed"))
         place_variants!(visibility)
-        queue_cleanup([]) if manual_review?
       when "remove", "escalate"
         if decision == "escalate"
-          next false unless manual_review?
+          next false unless pilot?
 
           MediaSafetyCase.open!(self, ChildSafety::Signal.new(:manual, "admin-#{reviewer.id}"))
         end
@@ -245,8 +257,14 @@ class MediaAsset < ApplicationRecord
     self.token ||= SecureRandom.base36(TOKEN_LENGTH)
   end
 
-  def mark_manual_review
-    moderation["review_mode"] = "manual_review"
+  def record_pilot_policy
+    moderation["review_mode"] = ChildSafety.pilot_mode
+    # Trust granted later must not promote an earlier upload.
+    moderation["auto_eligible"] = MediaStorage.pilot_profile(user)&.feature?(:photo_auto_approval) == true if hybrid?
+  end
+
+  def queue_approved_original
+    queue_cleanup([])
   end
 
   def record_file_cleanup
