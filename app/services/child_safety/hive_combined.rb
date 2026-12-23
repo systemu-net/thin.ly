@@ -4,7 +4,7 @@ require "net/http"
 # name, account details or the original with its location metadata.
 class ChildSafety::HiveCombined
   ENDPOINT = URI("https://api.thehive.ai/api/v2/task/sync").freeze
-  Signal = Data.define(:kind, :reference)
+  Signal = ChildSafety::Signal
 
   def initialize(key: ENV.fetch("HIVE_CSA_API_KEY"), project: ENV.fetch("HIVE_CSA_PROJECT_ID"))
     @key = key

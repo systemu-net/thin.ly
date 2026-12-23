@@ -389,7 +389,9 @@ settings in C8 to roll out media alone.
 
    Restart Sidekiq on every instance. Check the runbook and
    [read-only preflight](deploy/creator-media/check_safety.rb) before authorizing
-   any global photo activation. In staging verify a cover and post in G1, the
+   any photo activation. For the [approved creator pilot](deploy/creator-media/SAFETY.md#phase-1-manual-pilot),
+   use `manual_review` with individual grants, not global Hive intake.
+   In staging verify a cover and post in G1, the
    locked and unlocked views of a members-only post, deletion, and `/up/jobs`.
    For signed S3 reads, expect `X-Amz-Signature` instead of a CloudFront
    signature. Check each creator flag independently before G4. Payments
@@ -1136,7 +1138,8 @@ LevelCode's sign-in callback is then
 |---|---|---|---|
 | `CUSTOM_DOMAINS` | Before the deploy | `off` | Hides own domains until the CloudFront side exists. **Domains are on when this is unset.** |
 | `MEDIA_BUCKET` | After gated deploy, C6 | bucket name | Storage, not permission to accept photos. |
-| `MEDIA_UPLOADS_ENABLED` | After safety approval only | `true` | Global cover/post intake and processing. Requires [all safety settings](deploy/creator-media/SAFETY.md). |
+| `MEDIA_UPLOADS_ENABLED` | After safety approval only | `true` | Master switch for post/cover intake. Requires [mode-specific safety settings](deploy/creator-media/SAFETY.md). |
+| `CHILD_SAFETY_PROVIDER` | Before photo activation | `manual_review` or `hive_combined` | Pilot grants plus review, or a separate global launch with Hive. |
 | `MEDIA_CDN_HOST` | Before the deploy | `media.thin.ly` | Where photos are served from. |
 | `MEDIA_CDN_KEY_PAIR_ID` | Before the deploy | `K…` | Signs the addresses of members-only photos. |
 | `MEDIA_CDN_PRIVATE_KEY` | Before the deploy, via Secrets Manager | the key on one line, `\n` between lines | Same. |
@@ -1148,7 +1151,7 @@ LevelCode's sign-in callback is then
 | `CREATOR_FEATURES` | G4 | `posts,members` | Posts (with follows, likes and comments) and memberships for every page. |
 | `EXTENSION_STORE_URL` | When it's listed | an https store link | Offers the browser extension. |
 | `CUSTOM_DOMAIN_DISTRIBUTION_ID`, `CUSTOM_DOMAIN_CONNECTION_GROUP_ID`, `CUSTOM_DOMAIN_TARGET`, `CUSTOM_DOMAIN_IPS` | G5 | from `edge:setup` | Own domains (CUSTOM_DOMAINS.md). |
-| `MEDIA_REGION` | Only if the photo bucket isn't in the avatar bucket's region | region | Also Rekognition's region. |
+| `MEDIA_REGION` | Required for the pilot | `us-east-1` | Also Rekognition's region. |
 | `MEDIA_MODERATION` | C6 | `rekognition` | Production rejects `off` and unknown values. |
 | `SUPPORT_APP_HOST` | Leave unset | — | Where people land after Stripe. Defaults to `DEV_HOST`. |
 | `SALES_GOAL_ARR`, `SALES_GOAL_DATE`, `EARNING_PAGES_GOAL` | Optional | defaults `1000000`, `2027-11-30`, `20000` | Goals shown in the sales cockpit. |

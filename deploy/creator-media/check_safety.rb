@@ -9,7 +9,20 @@ unless recovery&.enabled? && recovery.klass == "MediaSafetyRecoveryJob" && recov
   missing << "media_safety_recovery schedule"
 end
 missing << "outstanding media cases" if MediaSafetyCase.incomplete.exists?
-puts "New creator photo intake: #{MediaStorage.photo_uploads_enabled? ? 'enabled' : 'disabled'}"
+puts "Global photo intake: #{MediaStorage.photo_uploads_enabled? ? 'enabled' : 'disabled'}"
+if ChildSafety.manual_review?
+  grants = Profile.where("features @> ?", [ "photo_uploads" ].to_json).count
+  pending = MediaAsset.where(status: "held").where("moderation->>'review_mode' = 'manual_review'")
+  puts "Manual review: #{grants} grants, #{pending.count} waiting for review"
+  puts "Pilot switch: #{ENV['MEDIA_UPLOADS_ENABLED'] == 'true' ? 'on' : 'off'}"
+  if ARGV.first.present?
+    user = Profile.find_by_handle(ARGV.first)&.user
+    missing << "eligible pilot creator" unless MediaStorage.pilot_creator?(user)
+    puts "Selected creator intake: #{MediaStorage.photo_uploads_enabled?(user) ? 'enabled' : 'disabled'}"
+  end
+elsif ARGV.first.present?
+  missing << "manual_review mode for creator-specific check"
+end
 puts "Global creator flags: #{Profile.features_for_everyone.join(', ').presence || 'none'}"
 abort "NOT READY: #{missing.join(', ')}" if missing.any?
 

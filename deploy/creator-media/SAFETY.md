@@ -1,7 +1,7 @@
 # Creator safety: launch gate and incident response
 
-**Status: blocked pending enrollment, staff coverage, protected storage and
-live drills.** This is an operational draft for the safety lead and counsel
+**Status: intake off pending staff coverage, protected storage, reporting
+readiness and drills.** This is an operational draft for the safety lead and counsel
 to approve, not evidence of compliance. No automatic report is filed.
 
 ## Before launch
@@ -18,7 +18,8 @@ to approve, not evidence of compliance. No automatic report is filed.
    retention. Confirm the [DMCA agent designation](https://www.copyright.gov/dmca-directory/),
    published contact, notice/counter-notice process and repeat-infringer
    procedure. These are external launch requirements, not settings.
-3. Obtain approval and an Enterprise **Combined** project for
+3. Choose exactly one mode. For the [manual pilot](#phase-1-manual-pilot),
+   no Hive account is required. For global intake, obtain approval and an Enterprise **Combined** project for
    [Hive with Thorn](https://docs.thehive.ai/docs/csam-detection-combined-api)
    or implement and independently validate another approved provider.
    This adapter is **not** a direct PhotoDNA or Safer integration. Confirm
@@ -60,10 +61,10 @@ Configure the web and worker consistently. Never paste keys into chat.
 | Setting | Requirement |
 | --- | --- |
 | MEDIA_BUCKET / MEDIA_REGION / MEDIA_MODERATION | Dedicated normal bucket / us-east-1 / rekognition. Never off. |
-| CHILD_SAFETY_PROVIDER | hive_combined, only after approval |
-| HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Exact approved Combined project and its secret |
+| CHILD_SAFETY_PROVIDER | `manual_review` (pilot only) or `hive_combined` (global); no automatic fallback |
+| HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required only for `hive_combined`. Exact approved Combined project and its secret |
 | CHILD_SAFETY_EMAIL | Single monitored pager address; test acknowledgment and escalation |
-| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of at least two trained current admins. Restricts child reports, not vault access. |
+| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of at least two trained current admins. Restricts pilot reviews and child reports, not vault access. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
 | CHILD_SAFETY_RUNBOOK_APPROVED | true only after documented organizational approval and drills |
 | MEDIA_UPLOADS_ENABLED | true only at explicit launch. Covers, upload targets, completion, URL/MCP imports and queued processing share this global gate. |
@@ -73,9 +74,10 @@ Configure the web and worker consistently. Never paste keys into chat.
   transfers without sending any data. A green result is **not** permission
   to launch. The separate `check_moderation.rb` only tests Rekognition.
 - In an isolated staging deployment running production code, verify the
-  approved provider's **benign** fixtures: clean, positive, service failure
+  selected path with **benign** fixtures: clean, positive, service failure
   and malformed results. Never use public production as a test suite. A
-  positive has no preview, variants or ordinary override. Confirm one case,
+  Hive child-safety signal has no preview, variants or ordinary override.
+  In the pilot, use the Escalate action with a harmless fixture. Confirm one case,
   pager delivery, backup escalation, protected version, KMS and hold using
   the restricted responder identity. Test failed writes, email outage,
   deletion and worker restart. Confirm no alert includes media or URLs.
@@ -94,7 +96,53 @@ Configure the web and worker consistently. Never paste keys into chat.
   date, evidence location and next review in the restricted operations system.
   Start with opt-in text posts only after the non-media safety requirements.
   Memberships still need their own payments checks. Enabling creator flags
-  does not enable photos. Enabling photos applies to covers globally too.
+  does not enable photos. Post and cover uploads share the same access check.
+
+## Phase 1: manual pilot
+
+This is a limited rollout, not equivalent to matching known child-abuse
+material. Rekognition supplies [moderation labels](https://docs.aws.amazon.com/rekognition/latest/dg/moderation-api.html),
+not a clearance or a report. Complete the safeguards above except Hive enrollment.
+
+1. Deploy the API, workers and review UI with `MEDIA_UPLOADS_ENABLED=false`.
+   Set `CHILD_SAFETY_PROVIDER=manual_review`, `MEDIA_MODERATION=rekognition`
+   and `MEDIA_REGION=us-east-1` everywhere. Confirm the separate vault,
+   monitored contact, trained responders and approved runbook. Never mark
+   approval just to pass preflight.
+2. Confirm the creator's identity and current handle. Use the real handle
+   instead of `examplecreator`. The grant is stored on the profile, follows
+   a rename and cannot be enabled globally via `CREATOR_FEATURES`.
+   Fans and accounts without posts enabled are ineligible.
+
+   ```sh
+   bin/rails "thinly:creator_pages:enable[examplecreator,photo_uploads]"
+   bin/rails thinly:creator_pages:list
+   bin/rails runner deploy/creator-media/check_safety.rb examplecreator
+   ```
+
+3. After staging drills and explicit sign-off, turn on `MEDIA_UPLOADS_ENABLED`
+   for this mode on web and workers. Repeat preflight. Expect global intake
+   disabled, the selected creator enabled. Check that a nonparticipant
+   cannot obtain an upload target or import from a URL. Existing avatars,
+   text posts and digital downloads are independent of this switch.
+4. Under **Team > Reports > Photo review**, only a named responder other
+   than the uploader can open a pilot preview. Every image waits, even
+   without labels. Review the uncropped, normalized first frame, never
+   download the raw original. Open again if the five-minute approval window
+   expires. **Allow** makes a cover visible or a draft publishable (pending
+   schedules can resume). **Remove** rejects and deletes ordinary violations.
+   **Escalate** child-safety concerns instead of removing: the photo is
+   blocked, review files are removed and the restricted case starts paging
+   and preserving the original. Follow the response procedure below immediately.
+5. Monitor the queue, including the oldest held photo. Originals may contain
+   location data and remain private until review or deletion. Resolve holds
+   within the approved retention window. Stop intake if coverage lapses.
+   To revoke one grant, run
+   `bin/rails "thinly:creator_pages:disable[examplecreator,photo_uploads]"`.
+   Revocation or a global pause stops new pilot processing and approvals,
+   not rejection, escalation, or incident recovery. It is not a takedown of
+   existing approved media. Reconcile outstanding jobs and pilot holds
+   before changing modes. **Switching to Hive is a separate global rollout.**
 
 ## Respond immediately
 

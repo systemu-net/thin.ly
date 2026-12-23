@@ -28,8 +28,22 @@ module MediaStorage
     !Rails.env.production? || ENV["MEDIA_BUCKET"].present?
   end
 
-  def photo_uploads_enabled?
-    configured? && (!Rails.env.production? || (ENV["MEDIA_UPLOADS_ENABLED"] == "true" && ChildSafety.blockers.empty?))
+  def photo_uploads_enabled?(user = nil)
+    return false unless configured?
+    return true unless Rails.env.production?
+    return false unless ENV["MEDIA_UPLOADS_ENABLED"] == "true"
+
+    return false if ChildSafety.manual_review? && !pilot_creator?(user)
+
+    ChildSafety.blockers.empty?
+  end
+
+  # Re-read the grant at each boundary, including jobs queued before revocation.
+  def pilot_creator?(user)
+    return false unless user&.persisted?
+
+    profile = Profile.uncached { Profile.joins(:user).merge(User.creators).find_by(user_id: user.id) }
+    profile.present? && profile.feature?(:photo_uploads) && profile.posts_enabled?
   end
 
   def build

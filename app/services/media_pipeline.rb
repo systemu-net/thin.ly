@@ -8,8 +8,8 @@
 #   grid        the 4:5 tile, cropped around the focal point (centre by default)
 #   placeholder a ~16 px blurred WebP as a data URI, shown while the rest loads
 #
-# Then the original is deleted: it is the only file that could still carry
-# the location a phone wrote into it.
+# Pilot originals stay private until a decision so a responder can preserve
+# evidence. Reviewers only receive a normalized, metadata-stripped variant.
 #
 # ImageMagick reads untrusted files here, so the reader is chosen from the
 # file's own first bytes (never its name or claimed type), and
@@ -47,7 +47,7 @@ class MediaPipeline
   end
 
   def call
-    raise ChildSafety::Unavailable, "Photo processing paused" unless MediaStorage.photo_uploads_enabled?
+    raise ChildSafety::Unavailable, "Photo processing paused" unless asset.processing_allowed?
 
     asset.update!(status: "processing", error: nil)
     Dir.mktmpdir("media") do |dir|
@@ -69,11 +69,18 @@ class MediaPipeline
         incident = MediaSafetyCase.open!(asset, safety)
         incident.respond!(storage: storage, source: source)
         return MediaAsset.find_by(id: asset.id)
-      when :clear, :hold
+      when :clear, :hold, :manual_review
+        if safety == :manual_review && !moderation.is_a?(MediaModeration::Rekognition)
+          raise ChildSafety::Unavailable, "Rekognition required"
+        end
         decision, labels = verdict_of(moderation.check(master))
         raise ChildSafety::Unavailable, "Invalid moderation result" unless %i[ok hold].include?(decision)
 
-        decision = :hold if safety == :hold
+        audit = { "labels" => labels, "by" => moderation.class.name&.demodulize, "at" => Time.current.iso8601 }.compact
+        if safety == :manual_review
+          audit.merge!("review_mode" => "manual_review", "rekognition_decision" => decision.to_s)
+        end
+        decision = :hold unless safety == :clear
       else
         raise ChildSafety::Unavailable, "Invalid photo check"
       end
@@ -96,6 +103,8 @@ class MediaPipeline
       # A deletion or audience change can commit during the provider checks.
       # Only hold the row lock for the final placement, not image processing.
       asset.with_lock do
+        raise ChildSafety::Unavailable, "Photo processing paused" unless asset.processing_allowed?
+
         stored = store(variants, held: decision == :hold)
         asset.update!(
           status: decision == :hold ? "held" : "ready",
@@ -103,13 +112,12 @@ class MediaPipeline
           variants: stored,
           placeholder: preview,
           dominant_color: color,
-          moderation: { "decision" => decision.to_s, "labels" => labels, "by" => moderation.class.name&.demodulize,
-                        "at" => Time.current.iso8601 }.compact,
+          moderation: audit.merge("decision" => decision.to_s),
           processed_at: Time.current
         )
       end
     end
-    storage.delete(asset.upload_key)
+    storage.delete(asset.upload_key) unless asset.manual_review?
     asset
   rescue ActiveRecord::RecordNotFound => e
     raise unless e.model == MediaAsset.name
@@ -249,7 +257,7 @@ class MediaPipeline
   # Uploads every size under the asset's visibility and records what is there.
   def store(variants, held:)
     restricted = held || asset.private?
-    cache = restricted ? CACHE_PRIVATE : CACHE_FOREVER
+    cache = held ? "private, no-store" : (restricted ? CACHE_PRIVATE : CACHE_FOREVER)
     variants.to_h do |name, file|
       key = asset.variant_key(name, prefix: restricted ? "private" : "public")
       storage.upload(key, file["path"], content_type: "image/webp", cache_control: cache)

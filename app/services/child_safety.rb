@@ -2,8 +2,13 @@
 # products, so it is deliberately NOT the switch for accepting new photos.
 module ChildSafety
   class Unavailable < StandardError; end
+  Signal = Data.define(:kind, :reference)
 
   module_function
+
+  def manual_review?
+    Rails.env.production? && ENV["CHILD_SAFETY_PROVIDER"] == "manual_review"
+  end
 
   def responder_ids
     ids = ENV["CHILD_SAFETY_ADMIN_IDS"].to_s.split(",", -1).map(&:strip)
@@ -22,9 +27,15 @@ module ChildSafety
     missing = []
     missing << "MEDIA_BUCKET" if ENV["MEDIA_BUCKET"].blank?
     missing << "MEDIA_MODERATION" unless [ nil, "rekognition" ].include?(ENV["MEDIA_MODERATION"].presence)
-    missing << "CHILD_SAFETY_PROVIDER" unless ENV["CHILD_SAFETY_PROVIDER"] == "hive_combined"
-    missing << "HIVE_CSA_PROJECT_ID" unless ENV["HIVE_CSA_PROJECT_ID"].to_s.match?(/\A[\w-]+\z/)
-    missing << "HIVE_CSA_API_KEY" if ENV["HIVE_CSA_API_KEY"].blank?
+    case ENV["CHILD_SAFETY_PROVIDER"]
+    when "hive_combined"
+      missing << "HIVE_CSA_PROJECT_ID" unless ENV["HIVE_CSA_PROJECT_ID"].to_s.match?(/\A[\w-]+\z/)
+      missing << "HIVE_CSA_API_KEY" if ENV["HIVE_CSA_API_KEY"].blank?
+    when "manual_review"
+      missing << "MEDIA_REGION" unless ENV["MEDIA_REGION"] == "us-east-1"
+    else
+      missing << "CHILD_SAFETY_PROVIDER"
+    end
     missing << "CHILD_SAFETY_EMAIL" unless contact
     ids = responder_ids
     missing << "CHILD_SAFETY_ADMIN_IDS" unless ids.size >= 2 && User.where(role: "admin", id: ids).count == ids.size
@@ -39,6 +50,8 @@ module ChildSafety
 
   def check(path)
     return :clear unless Rails.env.production?
+    return :manual_review if manual_review?
+    raise Unavailable, "Unknown photo check" unless ENV["CHILD_SAFETY_PROVIDER"] == "hive_combined"
 
     HiveCombined.new.check(path)
   end

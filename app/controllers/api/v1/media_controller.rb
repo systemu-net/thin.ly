@@ -127,7 +127,7 @@ module Api
       end
 
       def ensure_uploads
-        return if MediaStorage.photo_uploads_enabled?
+        return if MediaStorage.photo_uploads_enabled?(current_user)
 
         render json: { error: "Photos are being switched on — they'll be here soon." }, status: :service_unavailable
       end

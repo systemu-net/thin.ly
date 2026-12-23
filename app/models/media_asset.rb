@@ -94,6 +94,7 @@ class MediaAsset < ApplicationRecord
   validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_IMAGE_BYTES }, on: :create
 
   before_validation :assign_token, on: :create
+  before_create :mark_manual_review, if: -> { ChildSafety.manual_review? }
   before_destroy :record_file_cleanup
 
   scope :stale_uploads, ->(before = 1.day.ago) { where(status: %w[uploading failed]).where("created_at < ?", before) }
@@ -101,14 +102,22 @@ class MediaAsset < ApplicationRecord
   # photo is never in a post, and stays.
   scope :never_posted, lambda { |before = 2.days.ago|
     where(post_id: nil).where.not(status: %w[uploading failed]).where("created_at < ?", before)
+      .where("status != 'held' OR moderation->>'review_mode' IS DISTINCT FROM 'manual_review'")
       .where.not(id: Profile.where.not(cover_media_asset_id: nil).select(:cover_media_asset_id))
   }
 
   def ready? = status == "ready"
   def held? = status == "held"
+  def manual_review? = moderation["review_mode"] == "manual_review"
   def private? = visibility == "private"
   # The wide photo across the top of a creator's page (Profile#cover_media_asset).
   def cover? = Profile.exists?(cover_media_asset_id: id)
+
+  # A queued pilot upload must never graduate to automatic approval on a
+  # worker running a different configuration.
+  def processing_allowed?
+    (!manual_review? || ChildSafety.manual_review?) && MediaStorage.photo_uploads_enabled?(user)
+  end
 
   # Where the eye goes, 0..1 from the top-left: the grid tile is cut around it
   # and the viewer keeps it in frame at the post's shape.
@@ -147,12 +156,42 @@ class MediaAsset < ApplicationRecord
     with_lock { place_variants!(target) }
   end
 
-  def approve_held!(review)
-    with_lock do
-      next false unless held?
+  def self.reviewable_by(reviewer)
+    return none unless reviewer.admin?
 
-      update!(status: "ready", moderation: moderation.merge(review, "decision" => "allowed"))
-      place_variants!(visibility)
+    queue = where(status: "held").where.not(user_id: reviewer.id)
+    return queue if ChildSafety.responder_ids.include?(reviewer.id)
+
+    queue.where("moderation->>'review_mode' IS DISTINCT FROM 'manual_review'")
+  end
+
+  def review!(decision, reviewer:)
+    with_lock do
+      next false unless held? && self.class.reviewable_by(reviewer).exists?(id: id)
+
+      audit = moderation.merge("reviewed_by" => reviewer.id, "reviewed_at" => Time.current.iso8601)
+      case decision
+      when "allow"
+        next false if manual_review? && (!processing_allowed? || !%w[ok hold].include?(moderation["rekognition_decision"]))
+
+        update!(status: "ready", moderation: audit.merge("decision" => "allowed"))
+        place_variants!(visibility)
+        queue_cleanup([]) if manual_review?
+      when "remove", "escalate"
+        if decision == "escalate"
+          next false unless manual_review?
+
+          MediaSafetyCase.open!(self, ChildSafety::Signal.new(:manual, "admin-#{reviewer.id}"))
+        end
+        keys = variants.values.filter_map { |variant| variant["key"] }
+        update!(status: "failed", error: "This photo can't be posted on thin.ly.",
+                moderation: audit.merge("decision" => decision == "remove" ? "removed" : "escalated"),
+                variants: {}, placeholder: nil, dominant_color: nil)
+        queue_cleanup(keys)
+      else
+        raise ArgumentError, "Unknown photo decision"
+      end
+      true
     end
   end
 
@@ -177,8 +216,8 @@ class MediaAsset < ApplicationRecord
   private
 
   def place_variants!(target)
-    # While held, only change the intended destination, never the keys.
-    if held?
+    # A draft can change the intended audience, but only approved files move.
+    unless ready?
       update!(visibility: target) if visibility != target
       return self
     end
@@ -206,11 +245,24 @@ class MediaAsset < ApplicationRecord
     self.token ||= SecureRandom.base36(TOKEN_LENGTH)
   end
 
+  def mark_manual_review
+    moderation["review_mode"] = "manual_review"
+  end
+
   def record_file_cleanup
     current = self.class.lock.select(:id, :token, :variants).find_by(id: id)
     return unless current
 
-    MediaFileCleanup.create!(media_asset_id: id, upload_key: current.upload_key,
-      variant_keys: current.variants.values.filter_map { |variant| variant["key"] })
+    queue_cleanup(current.variants.values.filter_map { |variant| variant["key"] })
+  end
+
+  # Review may already have queued the original for deletion. Replace that
+  # task atomically so a retry for the old row can't erase the new work.
+  def queue_cleanup(keys)
+    if (pending = MediaFileCleanup.lock.find_by(media_asset_id: id))
+      keys |= pending.variant_keys
+      pending.delete
+    end
+    MediaFileCleanup.create!(media_asset_id: id, upload_key: upload_key, variant_keys: keys)
   end
 end

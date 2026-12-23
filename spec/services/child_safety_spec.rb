@@ -41,6 +41,45 @@ RSpec.describe ChildSafety do
       backup.update!(role: "member")
       expect(MediaStorage.photo_uploads_enabled?).to be(false)
     end
+
+    it "accepts only an explicit pilot without Hive, and retains all other safeguards" do
+      creator = make_poster.user
+      creator.profile.enable_feature!(:photo_uploads)
+      ENV.delete("HIVE_CSA_API_KEY")
+      ENV.delete("HIVE_CSA_PROJECT_ID")
+      ENV["MEDIA_REGION"] = "us-east-1"
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+      ENV["CHILD_SAFETY_PROVIDER"] = "manual"
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+      expect { described_class.check("unused") }.to raise_error(ChildSafety::Unavailable)
+
+      ENV["CHILD_SAFETY_PROVIDER"] = "manual_review"
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(true)
+      expect(MediaStorage.photo_uploads_enabled?).to be(false)
+      expect(described_class.check("unused")).to eq(:manual_review)
+      %w[MEDIA_UPLOADS_ENABLED MEDIA_BUCKET MEDIA_REGION CHILD_SAFETY_EMAIL CHILD_SAFETY_ADMIN_IDS
+         CHILD_SAFETY_BUCKET CHILD_SAFETY_KMS_KEY_ARN CHILD_SAFETY_RUNBOOK_APPROVED].each do |key|
+        value = ENV.delete(key)
+        expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false), "missing #{key}"
+        ENV[key] = value
+      end
+      ENV["MEDIA_MODERATION"] = "off"
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+    end
+
+    it "ignores a global pilot flag and requires an approved creator with posts enabled" do
+      creator = create(:user)
+      ENV.update("CHILD_SAFETY_PROVIDER" => "manual_review", "MEDIA_REGION" => "us-east-1",
+                 "CREATOR_FEATURES" => "posts,members,photo_uploads")
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+      creator.profile.enable_feature!(:photo_uploads)
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(true)
+      ENV["CREATOR_FEATURES"] = ""
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+      creator.profile.enable_feature!(:posts)
+      creator.update!(onboarding: "fan")
+      expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+    end
   end
 
   it "never calls a matching service from local development or tests" do

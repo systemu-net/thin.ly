@@ -6,37 +6,43 @@ module Api
       # out until it's allowed.
       #
       #   GET   /api/v1/admin/held_photos
-      #   PATCH /api/v1/admin/held_photos/:id  { decision: "allow" | "remove" }
+      #   GET   /api/v1/admin/held_photos/:id
+      #   PATCH /api/v1/admin/held_photos/:id  { decision: "allow" | "remove" | "escalate" }
       class HeldPhotosController < ApplicationController
         skip_before_action :verify_authenticity_token
         before_action :authenticate_user!
         before_action :require_admin
+        before_action :load_photo, only: %i[show update]
 
         def index
-          photos = MediaAsset.where(status: "held").order(:processed_at, :id).includes(user: :profile).limit(200)
-          render json: { photos: photos.map { |photo| present(photo) }, held: MediaAsset.where(status: "held").count }
+          queue = MediaAsset.reviewable_by(current_user)
+          photos = queue.order(:processed_at, :id).includes(user: :profile).limit(200)
+          render json: { photos: photos.map { |photo| present(photo) }, held: queue.count }
+        end
+
+        def show
+          data = present(@photo, reveal: true)
+          if @photo.manual_review? && data[:preview]
+            data[:review_token] = @photo.signed_id(purpose: review_purpose, expires_in: 5.minutes)
+            Rails.logger.info("[HeldPhotos] reviewer=#{current_user.id} preview=#{@photo.id}")
+          end
+          render json: { photo: data }
         end
 
         def update
-          photo = MediaAsset.find_by(id: params[:id], status: "held")
-          return render json: { error: "That photo isn't waiting for a review." }, status: :not_found unless photo
-
-          review = { "reviewed_by" => current_user.id, "reviewed_at" => Time.current.iso8601 }
-          case params[:decision].to_s
-          when "allow"
-            return head :conflict unless photo.approve_held!(review)
-          when "remove"
-            photo.with_lock do
-              return head :conflict unless photo.held?
-
-              photo.update!(status: "failed", error: "This photo can't be posted on thin.ly.",
-                            moderation: photo.moderation.merge(review, "decision" => "removed"))
-            end
-            MediaStorage.backend.delete(*photo.variants.values.filter_map { |variant| variant["key"] })
-            photo.update!(variants: {})
-          else
-            return render json: { error: "Decision must be allow or remove." }, status: :unprocessable_content
+          photo = @photo
+          decision = params[:decision].to_s
+          unless %w[allow remove].include?(decision) || (decision == "escalate" && photo.manual_review?)
+            return render json: { error: "Invalid photo decision." }, status: :unprocessable_content
           end
+          if photo.manual_review? && decision == "allow" &&
+              MediaAsset.find_signed(params[:review_token].to_s, purpose: review_purpose) != photo
+            return render json: { error: "Open the photo again before approving it." }, status: :conflict
+          end
+          unless photo.review!(decision, reviewer: current_user)
+            return render json: { error: "Review unavailable. Check creator access and the upload settings." }, status: :conflict
+          end
+          MediaProcessJob.perform_later(photo.id) if decision == "escalate"
           schedule_waiting_post(photo)
           render json: { photo: present(photo) }
         end
@@ -44,7 +50,17 @@ module Api
         private
 
         def require_admin
+          response.headers["Cache-Control"] = "private, no-store"
           head :not_found unless current_user.admin?
+        end
+
+        def load_photo
+          @photo = MediaAsset.reviewable_by(current_user).find_by(id: params[:id])
+          render json: { error: "That photo isn't waiting for a review." }, status: :not_found unless @photo
+        end
+
+        def review_purpose
+          "photo_review:#{current_user.id}"
         end
 
         # A draft that was waiting for this review to go out at its time
@@ -55,12 +71,18 @@ module Api
           Rails.logger.error("[HeldPhotos] scheduling the post for photo #{photo.id}: #{e.class}: #{e.message}")
         end
 
-        def present(photo)
+        def present(photo, reveal: false)
           profile = photo.user.profile
-          preview = photo.variants.dig("w640", "key") || photo.variants.dig("w320", "key")
+          preview = if photo.manual_review?
+            photo.variants.dig("master", "key") if reveal
+          else
+            photo.variants.dig("w640", "key") || photo.variants.dig("w320", "key")
+          end
           {
             id: photo.id,
             status: photo.status,
+            manual_review: photo.manual_review?,
+            flagged: photo.moderation["rekognition_decision"] == "hold",
             preview: photo.held? && preview ? MediaStorage.backend.private_url(preview, expires_in: 5.minutes) : nil,
             labels: Array(photo.moderation["labels"]),
             creator: profile && { handle: profile.handle, href: "/@#{profile.handle}" },

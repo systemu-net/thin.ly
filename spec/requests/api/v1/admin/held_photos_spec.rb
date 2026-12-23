@@ -87,6 +87,6 @@ RSpec.describe "Held photos (admin)", type: :request do
     patch "/api/v1/admin/held_photos/#{held.id}", params: { decision: "remove" }, headers: auth_headers(admin), as: :json
 
     expect(held.reload).to have_attributes(status: "failed", variants: {}, error: "This photo can't be posted on thin.ly.")
-    expect(MediaStorage.backend).to have_received(:delete).with(*Array.new(5) { a_string_starting_with("media/public/") })
+    expect(MediaStorage.backend).to have_received(:delete).with(*Array.new(5) { a_string_starting_with("media/public/") }, held.upload_key)
   end
 end

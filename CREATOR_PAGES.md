@@ -264,7 +264,7 @@ early. Social features then make the pages feel alive.
 - **Link previews** for `/@handle`: the creator's name, bio, photo, canonical address and JSON-LD. Private and unknown handles get `noindex`. Verified for X, LinkedIn, Slack, Facebook/WhatsApp and iMessage crawlers.
 - **The photo pipeline** (no screen uses it yet; the composer is phase 2):
   - presign → direct upload → a job that makes upright WebP sizes, a grid tile and a blur placeholder;
-  - every bit of EXIF, GPS included, is removed, and so is the original;
+  - every bit of EXIF, GPS included, is removed from variants. Pilot originals stay private pending review;
   - private photos get signed addresses;
   - a daily clean-up of abandoned uploads.
 
@@ -363,8 +363,8 @@ To run without a tunnel, start Rails on localhost:3000, then run
 
 **Safety**
 - Production creator photos require the child-safety gate and Rekognition. Setting `MEDIA_MODERATION=off` closes intake. Local checks do not send photos to either provider.
-- A photo is held at ≥ 80% confidence for explicit content, violence, visually disturbing content or hate symbols; the labels are kept.
-- Held photos wait for staff under Team → Reports → **Held photos** (allow, or remove with its files), and a post with a held photo can't go out.
+- Rekognition flags explicit content, violence, visually disturbing content or hate symbols at ≥ 80% confidence. The [approved creator pilot](deploy/creator-media/SAFETY.md#phase-1-manual-pilot) holds **every** photo, including covers, without requiring Hive.
+- Held photos wait under Team → Reports → **Photo review**. Pilot reviews are restricted to named responders other than the uploader. They can allow, reject or escalate to restricted preservation. A post with a held photo can't go out.
 
 **Different from the plan**
 - Photos are the phase 1 `media_assets` rows with `post_id`, `position` and `alt_text`, not a separate `post_media` table.

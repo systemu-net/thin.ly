@@ -320,7 +320,7 @@ Rails.application.routes.draw do
       namespace :admin do
         resources :brand_claims, only: %i[index update]
         resources :reports, only: %i[index update]
-        resources :held_photos, only: %i[index update]
+        resources :held_photos, only: %i[index show update]
         get "web_vitals", to: "web_vitals#index"
       end
       # Page speed from real visits to creator pages (CREATOR_PAGES.md §12).
