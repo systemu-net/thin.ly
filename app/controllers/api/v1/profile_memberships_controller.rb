@@ -47,7 +47,7 @@ module Api
       end
 
       def checkout_params
-        params.permit(:tier_id, :monthly_amount_cents, :cid, :referrer, :post_code, utm: {}).to_h
+        params.permit(:tier_id, :monthly_amount_cents, :cid, :referrer, :post_code, :unlock_post, utm: {}).to_h
       end
 
       # Stripe being slow isn't the member's problem: "pending" until the

@@ -27,17 +27,30 @@ class PostAccess
 
   # What it takes to see a locked post: its tier; for a tier since retired,
   # the cheapest one that still reaches it; for "all members", the cheapest.
-  def offer_for(post)
+  def offer_for(post, support:)
+    return unless support && @profile.members_enabled?
+
     floor = post.min_tier
     tier =
       if floor&.active? then floor
       elsif floor then active_tiers.select { |t| t.monthly_cents >= floor.monthly_cents }.min_by(&:monthly_cents)
       else active_tiers.min_by(&:monthly_cents)
       end
-    tier && { tier_id: tier.id, name: tier.name, price_cents: tier.price_cents, currency: tier.currency, interval: tier.interval }
+    if tier
+      { tier_id: tier.id, name: tier.name, price_cents: tier.price_cents, currency: tier.currency, interval: tier.interval, benefits: tier.benefits }
+    elsif !floor
+      # A creator taking monthly support needn't have named tiers.
+      { tier_id: nil, name: "Monthly supporter", price_cents: support.fetch(:unit_price_cents),
+        currency: support.fetch(:currency), interval: "month", benefits: [] }
+    end
   end
 
   private
 
-  def active_tiers = @active_tiers ||= @profile.membership_tiers.active.to_a
+  def active_tiers
+    @active_tiers ||= begin
+      tiers = @profile.membership_tiers
+      tiers.loaded? ? tiers.select(&:active?) : tiers.active.to_a
+    end
+  end
 end

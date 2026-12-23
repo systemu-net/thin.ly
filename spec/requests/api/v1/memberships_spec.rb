@@ -16,6 +16,42 @@ RSpec.describe "Memberships", type: :request do
       response.parsed_body
     end
 
+    it "returns to the requested exclusive after payment or cancellation, without granting early access" do
+      tier = create_tier(profile, price_cents: 6_000, interval: "year")
+      record = publish_post(profile, photos: 0, audience: "members", min_tier: tier)
+      join(tier_id: tier.id, post_code: record.code, unlock_post: true)
+      expect(response).to have_http_status(:created)
+      expect(Membership.last.post).to eq(record)
+      expect(Membership.last.unlocks?(record)).to be(false)
+      base = "#{SupportPayments.app_host}#{record.page_path}"
+      expect(stripe_calls[:checkout].sole[:params]).to include(
+        success_url: "#{base}?unlock=success&session_id={CHECKOUT_SESSION_ID}", cancel_url: "#{base}?unlock=cancelled"
+      )
+    end
+
+    it "checks eligibility and returns to the post for a form-encoded unlock" do
+      record = publish_post(profile, photos: 0, audience: "members", min_tier: create_tier(profile))
+      path = "/api/v1/profiles/maria/memberships"
+      params = { post_code: record.code, unlock_post: "true" }
+      post path, params: params.merge(monthly_amount_cents: 300), headers: auth_headers(fan)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(stripe_calls[:checkout]).to be_empty
+
+      post path, params: params.merge(tier_id: record.min_tier_id), headers: auth_headers(fan)
+      expect(response).to have_http_status(:created)
+      expect(stripe_calls[:checkout].sole[:params][:cancel_url]).to end_with("#{record.page_path}?unlock=cancelled")
+    end
+
+    it "does not start checkout for a missing, public, or no longer qualifying post" do
+      record = publish_post(profile, photos: 0, audience: "members", min_tier: create_tier(profile))
+      [ "missing", publish_post(profile, photos: 0).code, record.code ].each do |code|
+        join(monthly_amount_cents: 300, post_code: code, unlock_post: true)
+        expect(response).to have_http_status(:unprocessable_content)
+      end
+      expect(stripe_calls[:checkout]).to be_empty
+      expect(profile.memberships).to be_empty
+    end
+
     it "opens a subscription checkout on the creator's account, with thin.ly's fee from the plan" do
       tier = create_tier(profile, name: "Inner circle", price_cents: 500)
 
@@ -51,6 +87,7 @@ RSpec.describe "Memberships", type: :request do
       join(monthly_amount_cents: 700)
 
       params = stripe_calls[:checkout].sole[:params]
+      expect(params[:cancel_url]).to end_with("/@maria?membership=cancelled")
       expect(params[:line_items].sole[:price_data]).to include(unit_amount: 700, recurring: { interval: "month" }, product: "prod_1")
       expect(Membership.last).to have_attributes(kind: "monthly", tier: nil, amount_cents: 700, interval: "month")
       expect(profile.support_page.reload.stripe_monthly_product_id).to eq("prod_1")
@@ -228,6 +265,39 @@ RSpec.describe "Memberships", type: :request do
       Post.find(response.parsed_body.dig("post", "id"))
     end
 
+    it "only previews what the creator explicitly publishes, and clears it on switching to public" do
+      preview = "A look behind the scenes"
+      post "/api/v1/posts", params: { caption: "Secret #notes", status: "published", audience: "members",
+                                      public_preview: preview }, headers: auth_headers(creator), as: :json
+      expect(response).to have_http_status(:created)
+      record = response.parsed_body.fetch("post")
+      expect(record["public_preview"]).to eq(preview)
+      path = "/api/v1/profiles/maria/posts/#{record.fetch('code')}"
+      get path
+      expect(response.parsed_body["post"]).to include("locked" => true, "caption" => nil, "tags" => [], "public_preview" => preview)
+      get "/api/v1/profiles/maria/posts"
+      expect(response.parsed_body["posts"].sole).to include("public_preview" => preview, "text_preview" => nil)
+      expect(response.body).not_to include("Secret")
+      edit = "/api/v1/posts/#{record.fetch('id')}"
+      patch edit, params: { public_preview: "x" * 161 }, headers: auth_headers(creator), as: :json
+      expect(response).to have_http_status(:unprocessable_content)
+      patch edit, params: { audience: "public" }, headers: auth_headers(creator), as: :json
+      expect(Post.find(record["id"]).public_preview).to be_nil
+    end
+
+    it "offers monthly support without tiers only while the creator can accept payments" do
+      record = publish_post(profile, photos: 0, caption: "Keep private", audience: "members")
+      path = "/api/v1/profiles/maria/posts/#{record.code}"
+      get path
+      body = response.parsed_body["post"]
+      expect(body["public_preview"]).to be_nil
+      expect(response.body).not_to include("Keep private")
+      expect(body["join"]).to include("tier_id" => nil, "interval" => "month", "price_cents" => profile.support_page.unit_price_cents)
+      profile.support_page.update!(enabled: false)
+      get path
+      expect(response.parsed_body["post"]).to include("locked" => true, "join" => nil)
+    end
+
     it "filters exclusives before pagination and keeps tier access rules on that grid" do
       record = members_post(min_tier: tier)
       publish_post(profile)
@@ -284,7 +354,7 @@ RSpec.describe "Memberships", type: :request do
       expect(body["photos"].first["src"]).to include("/media-dev/private/").and include("?sig=")
 
       get "/api/v1/profiles/maria/posts/#{record.code}", headers: auth_headers(cheaper)
-      expect(response.parsed_body.dig("post", "locked")).to be(true)
+      expect(response.parsed_body["post"]).to include("locked" => true, "viewer_membership_id" => profile.memberships.find_by!(member: cheaper).id)
 
       get "/api/v1/profiles/maria/posts/#{record.code}", headers: auth_headers(creator)
       expect(response.parsed_body.dig("post", "locked")).to be(false)

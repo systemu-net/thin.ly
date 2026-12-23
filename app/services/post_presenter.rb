@@ -16,6 +16,7 @@ module PostPresenter
       code: post.code,
       photos_count: post.photos_count,
       text_preview: (post.caption&.squish&.truncate(180) unless photo || locked),
+      public_preview: locked ? post.public_preview : nil,
       pinned: post.pinned?,
       aspect: post.aspect,
       published_at: post.published_at&.iso8601,
@@ -37,7 +38,7 @@ module PostPresenter
   # Phase 4: `state` is what this visitor has done ({ liked:, saved:,
   # following: }; nil when signed out) and `comment_rule` whether they may
   # comment (PostEngagement#comment_rule).
-  def full(post, profile:, neighbours: {}, access: nil, state: nil, comment_rule: nil)
+  def full(post, profile:, neighbours: {}, access: nil, state: nil, comment_rule: nil, support: nil)
     locked = post.members_only? && !access&.can_see?(post)
     {
       code: post.code,
@@ -50,7 +51,9 @@ module PostPresenter
       short_url: post.short_url,
       members_only: post.members_only?,
       locked: locked,
-      join: locked ? access&.offer_for(post) : nil,
+      public_preview: locked ? post.public_preview : nil,
+      join: locked ? access&.offer_for(post, support: support) : nil,
+      viewer_membership_id: locked ? access&.membership&.id : nil,
       photos: post.photos.each_with_index.map { |photo, index| locked ? locked_photo_json(post, photo) : photo_json(post, photo, index) },
       support: {
         ask: post.ask_for_support?,
@@ -82,6 +85,7 @@ module PostPresenter
       caption: post.caption,
       aspect: post.aspect,
       audience: post.audience,
+      public_preview: post.public_preview,
       min_tier_id: post.min_tier_id,
       pinned: post.pinned?,
       ask_for_support: post.ask_for_support?,

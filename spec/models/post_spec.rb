@@ -15,6 +15,7 @@
 #  members_notified_through :bigint
 #  photos_count             :integer          default(0), not null
 #  pinned_at                :datetime
+#  public_preview           :string(160)
 #  published_at             :datetime
 #  saves_count              :integer          default(0), not null
 #  schedule_when_ready_at   :datetime

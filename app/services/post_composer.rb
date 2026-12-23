@@ -31,6 +31,8 @@ class PostComposer
     Post.transaction do
       assign_fields(params)
       assign_audience(params) if params.key?(:audience) || params.key?(:min_tier_id)
+      post.public_preview = params[:public_preview].to_s.squish.presence if params.key?(:public_preview)
+      post.public_preview = nil unless post.members_only?
       post.save!
       assign_photos(params[:photo_ids], params[:alt_texts]) if params.key?(:photo_ids)
       assign_alt_texts(params[:alt_texts]) if params.key?(:alt_texts) && !params.key?(:photo_ids)

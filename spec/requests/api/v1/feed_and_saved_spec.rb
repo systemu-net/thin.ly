@@ -80,14 +80,34 @@ RSpec.describe "Feed and Saved", type: :request do
 
     it "shows a members-only post a follower can't open as its blur" do
       members = make_members_creator(create(:user), handle: "club")
-      publish_post(members, caption: "Secret", audience: "members", min_tier: create_tier(members))
+      tier = create_tier(members, benefits: [ "Studio visits" ])
+      publish_post(members, caption: "Secret", audience: "members", min_tier: tier, public_preview: "Studio tour")
       Engagement.follow!(fan, members)
 
       get "/api/v1/feed", headers: auth_headers(fan)
       post = response.parsed_body["posts"].first
-      expect(post).to include("locked" => true, "caption" => nil)
+      expect(post).to include("locked" => true, "caption" => nil, "public_preview" => "Studio tour")
+      expect(post["join"]).to include("tier_id" => tier.id, "benefits" => [ "Studio visits" ])
       expect(post["photos"].first["src"]).to be_nil
       expect(post.dig("comments", "rule")).to eq("locked")
+    end
+
+    it "batches all-member offers while keeping each creator's own price" do
+      viewer = create(:user, onboarding: "fan")
+      follow_creator = lambda do |n|
+        profile = make_members_creator(create(:user), handle: "club#{n}")
+        create_tier(profile, price_cents: 500 + n)
+        publish_post(profile, photos: 0, audience: "members")
+        Engagement.follow!(viewer, profile)
+      end
+      follow_creator.call(1)
+      get "/api/v1/feed", headers: auth_headers(viewer)
+      solo = queries_in { get "/api/v1/feed", headers: auth_headers(viewer) }
+      follow_creator.call(2)
+      follow_creator.call(3)
+      many = queries_in { get "/api/v1/feed", headers: auth_headers(viewer) }
+      expect(response.parsed_body["posts"].map { |row| row.dig("join", "price_cents") }).to match_array([ 501, 502, 503 ])
+      expect(many).to eq(solo)
     end
 
     it "costs the same queries for one creator as for five" do

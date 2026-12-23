@@ -192,7 +192,7 @@ module Api
 
       def compose_params
         permitted = params.permit(:caption, :aspect, :ask_for_support, :show_support_count, :comments_mode, :status, :scheduled_at, :pinned,
-                                  :audience, :min_tier_id, photo_ids: [], alt_texts: {})
+                                  :audience, :min_tier_id, :public_preview, photo_ids: [], alt_texts: {})
         permitted.to_h.tap do |h|
           h["photo_ids"] = [] if params.key?(:photo_ids) && params[:photo_ids].blank?
         end

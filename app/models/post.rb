@@ -15,6 +15,7 @@
 #  members_notified_through :bigint
 #  photos_count             :integer          default(0), not null
 #  pinned_at                :datetime
+#  public_preview           :string(160)
 #  published_at             :datetime
 #  saves_count              :integer          default(0), not null
 #  schedule_when_ready_at   :datetime
@@ -85,6 +86,7 @@ class Post < ApplicationRecord
   validates :comments_mode, inclusion: { in: COMMENTS_MODES }
   validates :aspect, inclusion: { in: ASPECTS }
   validates :caption, length: { maximum: CAPTION_LIMIT }
+  validates :public_preview, length: { maximum: 160 }
   validate :tier_is_the_creators, if: :min_tier_id?
   validate :scheduled_in_the_future, if: -> { status == "scheduled" && (will_save_change_to_scheduled_at? || will_save_change_to_status?) }
   validate :content_ready, if: -> { status.in?(%w[scheduled published]) && will_save_change_to_status? }
