@@ -132,6 +132,9 @@ Rails.application.routes.draw do
         delete :cover, action: :destroy_cover
       end
       get "handles/check", to: "profiles#check_handle"
+      resources :brand_claims, only: %i[index create destroy] do
+        post :verify, on: :member
+      end
 
       # Owner curation of which governed links appear on the profile.
       get   "profile/links", to: "profile_links#index"
@@ -313,6 +316,7 @@ Rails.application.routes.draw do
       post "reports",             to: "reports#create"
       resources :blocks, only: %i[index create destroy]
       namespace :admin do
+        resources :brand_claims, only: %i[index update]
         resources :reports, only: %i[index update]
         resources :held_photos, only: %i[index update]
         get "web_vitals", to: "web_vitals#index"

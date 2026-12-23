@@ -38,7 +38,10 @@
 #  fk_rails_...  (user_id => users.id)
 #
 class Profile < ApplicationRecord
+  include BrandIdentity
+
   HANDLE_FORMAT = /\A[a-z0-9_.-]+\z/
+  HANDLE_LENGTH = 2..30
   ACCENTS = %w[violet mint coral peach lilac sun sky].freeze
   # Persisted social platforms. Keep in sync with the frontend platform list
   # (onetime/src/components/profile/socialPlatforms.tsx).
@@ -53,17 +56,16 @@ class Profile < ApplicationRecord
     api app www admin settings login logout signin signup register
     dashboard profile profiles user users me pages page links link qr qrcode
     campaigns analytics governance new edit about pricing terms privacy cookies
-    legal billing checkout thin thinly
+    legal billing checkout thin thinly thin.ly levelcode support security
+    official verified team staff help
   ].freeze
 
-  # The full blocklist: the core routes above, plus the curated + vendored
-  # blocklist in config/reserved_handles.txt (system words, roles, RFC mailboxes,
-  # brands/trademarks). Comments (#) and blank lines are ignored. Loaded once at
-  # boot into a Set for O(1) lookups. See that file for sources/rationale.
+  # Keep the complete set of literal reservations for callers such as the
+  # original profile backfill. HandlePolicy also checks registry variants.
   RESERVED_HANDLES_FILE = Rails.root.join("config", "reserved_handles.txt")
   RESERVED_HANDLES = begin
     from_file = File.exist?(RESERVED_HANDLES_FILE) ? File.readlines(RESERVED_HANDLES_FILE, chomp: true) : []
-    (CORE_RESERVED_HANDLES + from_file)
+    (CORE_RESERVED_HANDLES + from_file + ProtectedBrand.reserved_handles)
       .map { |line| line.to_s.strip.downcase }
       .reject { |line| line.empty? || line.start_with?("#") }
       .to_set
@@ -95,19 +97,22 @@ class Profile < ApplicationRecord
   has_one :support_page, dependent: :destroy
   has_many :shop_listings, dependent: :destroy
   has_many :shop_orders, through: :shop_listings
+  before_update :preserve_referrals, if: :will_save_change_to_handle?
   after_update :refresh_shop_destinations, if: :saved_change_to_handle?
+  after_update :refresh_post_destinations, if: :saved_change_to_handle?
   # The wide photo across the top of the page, with the profile photo on it.
   # One of the creator's own photos that isn't in a post (ProfilesController#update_cover).
   belongs_to :cover_media_asset, class_name: "MediaAsset", optional: true
 
-  before_validation :normalize_handle
-
-  validates :handle,
-    presence: true,
-    format: { with: HANDLE_FORMAT, message: "may only contain lowercase letters, numbers, dots, dashes and underscores" },
-    length: { in: 2..30 },
-    uniqueness: { case_sensitive: false }
-  validate :handle_not_reserved
+  with_options if: :checking_handle? do
+    before_validation :normalize_handle
+    validates :handle,
+      presence: true,
+      format: { with: HANDLE_FORMAT, message: "may only contain lowercase letters, numbers, dots, dashes and underscores" },
+      length: { in: HANDLE_LENGTH },
+      uniqueness: { case_sensitive: false }
+    validate :handle_allowed
+  end
   validates :bio, length: { maximum: 160 }, allow_nil: true
   # accent is either a preset name or a custom hex color (#rrggbb) from the wheel.
   ACCENT_HEX_FORMAT = /\A#[0-9a-fA-F]{6}\z/
@@ -158,21 +163,8 @@ class Profile < ApplicationRecord
     where("lower(handle) = ?", value.to_s.downcase.delete_prefix("@")).first
   end
 
-  # Derive a valid, unique, non-reserved handle from a base string (e.g. an
-  # email local-part). Appends a numeric suffix until it clears the reserved
-  # list and the uniqueness check. Single source of truth for handle minting.
-  def self.generate_unique_handle(base)
-    candidate = base.to_s.downcase.gsub(/[^a-z0-9_.-]/, "")
-    candidate = "user#{candidate}" if candidate.length < 2
-    candidate = candidate[0, 28]
-
-    handle = candidate
-    suffix = 1
-    while RESERVED_HANDLES.include?(handle) || where("lower(handle) = ?", handle).exists?
-      handle = "#{candidate}#{suffix}"
-      suffix += 1
-    end
-    handle
+  def self.generate_unique_handle(base, fan: false)
+    HandlePolicy.generate(base, fan: fan)
   end
 
   def to_param
@@ -206,7 +198,7 @@ class Profile < ApplicationRecord
     published_at.present?
   end
 
-  # Whether to show the blue "verified" badge: a paid-plan perk (X-style), or a
+  # Whether to show the blue Premium badge: a paid-plan perk or a
   # platform-set override on the `verified` column. Remembered on the record;
   # VerifiedBadges.preload answers it for a whole list of pages at once.
   def verified_badge?
@@ -249,14 +241,37 @@ class Profile < ApplicationRecord
 
   private
 
+  def preserve_referrals
+    Referrals.preserve_for_rename!(handle_in_database, handle)
+  end
+
   def refresh_shop_destinations
     shop_listings.each do |item|
       item.channel_links.update_all(original_url: item.product_url, updated_at: Time.current)
     end
   end
 
+  def refresh_post_destinations
+    # Printed QR codes use the short link. Only move destinations still set by Post#ensure_link!.
+    previous_url = public_url.delete_suffix(handle) + handle_before_last_save
+    link_ids = posts.joins(:link).where("posts.code = links.lookup_code").select(:link_id)
+    targets = Link.where(id: link_ids, user_id: user_id, shop_listing_id: nil)
+                  .where("original_url = ? || lookup_code", "#{previous_url}/p/")
+
+    targets.where(governance_enabled: false).update_all(
+      [ "original_url = ? || lookup_code, updated_at = ?", "#{public_url}/p/", Time.current ]
+    )
+    targets.governed.lock.find_each do |link|
+      link.update_destination!("#{public_url}/p/#{link.lookup_code}", reason: "Profile handle changed")
+    end
+  end
+
+  def checking_handle?
+    new_record? || will_save_change_to_handle?
+  end
+
   def normalize_handle
-    self.handle = handle.to_s.strip.downcase.delete_prefix("@").presence
+    self.handle = HandlePolicy.normalize(handle).presence
   end
 
   def tidy_hidden_words
@@ -271,9 +286,15 @@ class Profile < ApplicationRecord
     end
   end
 
-  def handle_not_reserved
-    return if handle.blank?
-    errors.add(:handle, "is reserved") if RESERVED_HANDLES.include?(handle)
+  def handle_allowed
+    return if errors.include?(:handle)
+
+    blocked = HandlePolicy.restriction(handle, approved_brand: persisted? ? approved_brand : nil)
+    case blocked&.fetch(:reason)
+    when :reserved then errors.add(:handle, "is reserved")
+    when :protected then errors.add(:handle, "is protected")
+    when :locked then errors.add(:handle, "cannot be changed while a brand is approved")
+    end
   end
 
   # Someone else's photo, or one of a post's, can never become this page's cover.

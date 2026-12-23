@@ -18,7 +18,7 @@ RSpec.describe "GET /api/v1/billing and the card-update link", type: :request do
       "plan" => "influencer", "plan_label" => "Influencer", "interval" => "year", "status" => "active",
       "price_cents" => 28_800, "renews_on" => "2027-03-01", "ends_on" => nil
     )
-    expect(response.parsed_body["perks"]).to include("the verified badge on your page")
+    expect(response.parsed_body["perks"]).to include("the Premium badge on your page")
   end
 
   it "shows a failing payment with the amount, the next try and the invoice to pay" do

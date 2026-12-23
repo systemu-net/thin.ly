@@ -58,6 +58,7 @@ module Api
           display_name: profile.display_name.presence || profile.handle,
           avatar_url: avatar.present? ? avatar.url : nil,
           verified: profile.verified_badge?,
+          official_organization: profile.official_brand&.name,
           bio: profile.bio.to_s.squish.truncate(90).presence,
           followers_count: profile.show_followers? ? profile.followers_count : nil
         }

@@ -44,6 +44,32 @@ RSpec.describe "Handle check, signed out", type: :request do
   it "says a reserved handle is reserved" do
     expect(check("admin")).to eq("handle" => "admin", "available" => false, "reason" => "reserved")
     expect(check("settings")).to include("available" => false, "reason" => "reserved")
+    expect(check("EU")).to include("available" => false, "reason" => "reserved")
+    expect(check("1inked1n")).to include("available" => false, "reason" => "reserved")
+    expect(check("off1cial-orac1e")).to include("available" => false, "reason" => "protected", "brand_handle" => "oracle")
+  end
+
+  it "identifies the enrolled organization for protected names, even when occupied" do
+    create(:user).profile.update_column(:handle, "microsoft")
+
+    %w[microsoft msft m1crosoft2026 official.microsoft].each do |handle|
+      expect(check(handle)).to eq(
+        "handle" => handle, "available" => false, "reason" => "protected",
+        "brand_handle" => "microsoft", "brand_name" => "Microsoft"
+      )
+    end
+    expect(check(" @Anthropic-Careers ")).to eq(
+      "handle" => "anthropic-careers", "available" => false, "reason" => "protected",
+      "brand_handle" => "anthropic", "brand_name" => "Anthropic"
+    )
+  end
+
+  it "does not offer a claim for a brand without an enrolled domain" do
+    %w[google g00gle google_recovery apple.support].each do |handle|
+      expect(check(handle)).to eq("handle" => handle, "available" => false, "reason" => "reserved")
+    end
+    expect(check("apple123")).to include("available" => true, "reason" => nil)
+    expect(check("meta123")).to include("available" => false, "reason" => "protected", "brand_handle" => "meta")
   end
 
   it "says why something can't be a handle" do

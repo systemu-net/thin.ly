@@ -20,8 +20,14 @@ module Api
       # PATCH /api/v1/profile
       def update
         @profile = current_profile
+        updated = Profile.transaction do
+          # Serialize with audited assignment/withdrawal. Reload under lock
+          # before comparing even a submitted copy of the old handle.
+          @profile.lock! if params.require(:profile).key?(:handle)
+          @profile.update(merged_profile_attributes)
+        end
 
-        if @profile.update(merged_profile_attributes)
+        if updated
           render :show, status: :ok
         else
           render json: { errors: @profile.errors.full_messages }, status: :unprocessable_content
@@ -73,18 +79,16 @@ module Api
       # "claim your page" box. No account needed; signed in, your own handle
       # counts as free.
       #
-      # It answers only what /@foo already shows anyone: whether a page has that
-      # address (a private page shows a placeholder there, so it counts as
-      # taken too). The answer is the same for every kind of page and carries
-      # nothing about whose it is, and each IP gets a limited number of checks.
+      # A protected name identifies the registry entry, never its claimant.
+      # Private pages count as taken just like public ones.
       def check_handle
         unless RequestThrottle.allow?("handles:check:#{request.remote_ip}", limit: HANDLE_CHECKS_PER_MINUTE, period: 60)
           return render json: { error: "That's a lot of checking. Try again in a minute." }, status: :too_many_requests
         end
 
-        handle = params[:handle].to_s.strip.downcase.delete_prefix("@")
-        available, reason = handle_availability(handle)
-        render json: { handle: handle, available: available, reason: reason }, status: :ok
+        handle = HandlePolicy.normalize(params[:handle])
+        availability = HandlePolicy.availability(handle, owner: current_user&.profile)
+        render json: { handle: handle, **availability }, status: :ok
       end
 
       private
@@ -127,19 +131,6 @@ module Api
         end
 
         permitted
-      end
-
-      def handle_availability(handle)
-        return [ false, "too_short" ] if handle.length < 2
-        return [ false, "too_long" ] if handle.length > 30
-        return [ false, "invalid" ] unless handle.match?(Profile::HANDLE_FORMAT)
-        return [ false, "reserved" ] if Profile::RESERVED_HANDLES.include?(handle)
-
-        taken = Profile.where("lower(handle) = ?", handle)
-        taken = taken.where.not(id: current_profile.id) if current_user
-        return [ false, "taken" ] if taken.exists?
-
-        [ true, nil ]
       end
     end
   end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_22_000008) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -76,6 +76,36 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
     t.datetime "updated_at", null: false
     t.index ["blocked_id"], name: "index_blocks_on_blocked_id"
     t.index ["blocker_id", "blocked_id"], name: "index_blocks_on_blocker_id_and_blocked_id", unique: true
+  end
+
+  create_table "brand_claim_events", force: :cascade do |t|
+    t.bigint "brand_claim_id", null: false
+    t.bigint "actor_id"
+    t.string "status", null: false
+    t.text "note"
+    t.datetime "created_at", null: false
+    t.index ["actor_id"], name: "index_brand_claim_events_on_actor_id"
+    t.index ["brand_claim_id"], name: "index_brand_claim_events_on_brand_claim_id"
+  end
+
+  create_table "brand_claims", force: :cascade do |t|
+    t.bigint "profile_id", null: false
+    t.string "handle", null: false
+    t.string "domain", null: false
+    t.string "status", default: "pending_dns", null: false
+    t.string "dns_token"
+    t.datetime "verified_at"
+    t.datetime "expires_at", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.bigint "renewal_of_id"
+    t.index ["handle"], name: "one_approved_claim_per_brand", unique: true, where: "((status)::text = 'approved'::text)"
+    t.index ["profile_id"], name: "index_brand_claims_on_profile_id"
+    t.index ["profile_id"], name: "one_approved_brand_per_profile", unique: true, where: "((status)::text = 'approved'::text)"
+    t.index ["profile_id"], name: "one_pending_claim_per_profile", unique: true, where: "((status)::text = ANY ((ARRAY['pending_dns'::character varying, 'pending_review'::character varying])::text[]))"
+    t.index ["renewal_of_id"], name: "index_brand_claims_on_renewal_of_id"
+    t.index ["status", "expires_at"], name: "index_brand_claims_on_status_and_expires_at"
+    t.check_constraint "status::text = ANY (ARRAY['pending_dns'::character varying, 'pending_review'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying, 'expired'::character varying, 'revoked'::character varying]::text[])", name: "valid_brand_claim_status"
   end
 
   create_table "brand_pages", force: :cascade do |t|
@@ -1098,6 +1128,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_22_000006) do
   add_foreign_key "auth_events", "users"
   add_foreign_key "blocks", "users", column: "blocked_id", on_delete: :cascade
   add_foreign_key "blocks", "users", column: "blocker_id", on_delete: :cascade
+  add_foreign_key "brand_claim_events", "brand_claims", on_delete: :cascade
+  add_foreign_key "brand_claim_events", "users", column: "actor_id", on_delete: :nullify
+  add_foreign_key "brand_claims", "brand_claims", column: "renewal_of_id", on_delete: :nullify
+  add_foreign_key "brand_claims", "profiles", on_delete: :cascade
   add_foreign_key "brand_pages", "brand_pages", column: "published_version_id"
   add_foreign_key "brand_pages", "users"
   add_foreign_key "campaign_channels", "link_campaigns", on_delete: :cascade

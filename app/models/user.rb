@@ -186,6 +186,7 @@ class User < ApplicationRecord
   end
 
   before_update(if: :will_save_change_to_email?) { self.email_verified_at = nil }
+  after_update :withdraw_brand_claims, if: :saved_change_to_email?
 
   # Which product someone signed up through (thin.ly or LevelCode Cloud).
   SIGNUP_PRODUCTS = %w[thinly levelcode].freeze
@@ -295,7 +296,7 @@ class User < ApplicationRecord
     subscriptions.where(status: "active").any?
   end
 
-  # On a paid plan → earns the blue "verified" badge (X-style). True when there
+  # On a paid plan -> earns the blue Premium badge, not an organization identity. True when there
   # is an active subscription or the current plan isn't the free tier.
   def verified_member?
     return true if subscribed?
@@ -305,6 +306,10 @@ class User < ApplicationRecord
   end
 
   private
+
+  def withdraw_brand_claims
+    BrandClaim.withdraw_for!(profile) if profile
+  end
 
   # Before the rows go: the notices that quote what they wrote, and which of
   # everyone else's posts and pages they counted on — re-counted once the
@@ -407,12 +412,13 @@ class User < ApplicationRecord
     return if profile.present?
 
     base = email.to_s.split("@").first.presence || "user#{id}"
-    name = signup_name.presence || base
+    # Don't put a protected mailbox name in the header of a new public page.
+    name = signup_name.presence || (base unless HandlePolicy.restriction(HandlePolicy.normalize(base)))
     if fan?
       # Private, and a handle with a short random tail, so a fan never takes a
       # name a creator may want (a claimed one included). They can rename it
       # when they make a page.
-      handle = Profile.generate_unique_handle("#{base.downcase.gsub(/[^a-z0-9_.-]/, '').first(20)}-#{SecureRandom.alphanumeric(4).downcase}")
+      handle = Profile.generate_unique_handle(base, fan: true)
       create_profile!(handle: handle, display_name: name, privacy: Profile::DEFAULT_PRIVACY.merge("is_public" => false))
     else
       create_claimed_profile(name) ||

@@ -48,6 +48,11 @@ module SignupAttribution
     attribution = sanitize(raw)
     return if attribution.nil?
 
+    # Resolve once, even if a rename is in flight. A missing owner is an
+    # explicit JSON null, not a credit for whoever takes this handle later.
+    if (ref = attribution.dig("params", "ref"))
+      attribution["referral_profile_id"] = Profile.where("LOWER(handle) = ?", ref).pick(:id)
+    end
     user.update_column(:signup_attribution, attribution)
   rescue StandardError => e
     # Attribution is bookkeeping; it must never fail a signup that succeeded.

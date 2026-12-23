@@ -52,6 +52,19 @@ RSpec.describe "LinkGovernance concern", type: :model do
   describe "#update_destination!" do
     let(:link) { create(:link, user: user, governance_enabled: true) }
 
+    it "uses the last committed destination for both explicit and direct edits from stale instances" do
+      explicit = Link.find(link.id)
+      direct = Link.find(link.id)
+      link.update_destination!("https://first.example.com")
+      explicit.update_destination!("https://second.example.com")
+      direct.update!(original_url: "https://third.example.com")
+
+      changes = link.governance_logs.where(action: "destination_update").order(:id)
+      expect(changes.last(2).map { |log| log.before_state.fetch("destination_url") })
+        .to eq(%w[https://first.example.com https://second.example.com])
+      expect(link.destination_histories.current.sole.destination_url).to eq("https://third.example.com")
+    end
+
     it "changes the original_url" do
       link.update_destination!("https://new.example.com", user: user, reason: "Campaign update")
       expect(link.reload.original_url).to eq("https://new.example.com")

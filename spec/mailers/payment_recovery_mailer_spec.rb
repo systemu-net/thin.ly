@@ -33,7 +33,7 @@ RSpec.describe PaymentRecoveryMailer, type: :mailer do
 
     expect(mail.subject).to eq("Last try on December 2: keep your thin.ly Creator plan")
     expect(body).to include("keep working on Free")
-    expect(body).to include("the verified badge on your page").and include("300 new links a month (Free has 50)")
+    expect(body).to include("the Premium badge on your page").and include("300 new links a month (Free has 50)")
     expect(body).to include("a 3% fee on supporter payments (Free pays 5%)")
   end
 

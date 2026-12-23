@@ -71,13 +71,13 @@ module LinkGovernance
 
   # Swap the destination URL and maintain a full history trail.
   def update_destination!(new_url, user: nil, reason: nil, ip_address: nil)
-    if shop_listing_id?
-      errors.add(:original_url, "is managed by the shop listing")
-      raise ActiveRecord::RecordInvalid, self
-    end
+    with_lock do
+      if shop_listing_id?
+        errors.add(:original_url, "is managed by the shop listing")
+        raise ActiveRecord::RecordInvalid, self
+      end
 
-    old_url = original_url
-    transaction do
+      old_url = original_url
       destination_histories.where(active_until: nil).update_all(active_until: Time.current)
       destination_histories.create!(destination_url: new_url, active_from: Time.current)
       # Use update_columns to skip callbacks (the before_update would double-log)
@@ -120,7 +120,9 @@ module LinkGovernance
   def log_destination_change
     return unless governance_enabled?
 
-    old_url = original_url_was
+    # Like update_destination! and profile renames, lock the link before its
+    # history. Reloading self here would discard the pending changes.
+    old_url = self.class.lock.where(id: id).pick(:original_url)
     new_url = original_url
     destination_histories.where(active_until: nil).update_all(active_until: Time.current)
     destination_histories.build(destination_url: new_url, active_from: Time.current)

@@ -56,6 +56,21 @@ RSpec.describe "Signing up with a claimed handle", type: :request do
       end
     end
 
+    it "uses the ordinary email base when a protected alias is submitted directly" do
+      user = sign_up("mira@example.com", handle: " @MS.FT ")
+
+      expect(response).to have_http_status(:created)
+      expect(user.profile.handle).to eq("mira")
+    end
+
+    it "uses a neutral handle when both the claim and email base are protected" do
+      user = sign_up("microsoft@example.com", handle: "anthropic-careers")
+
+      expect(response).to have_http_status(:created)
+      expect(user.profile.handle).to start_with("member-")
+      expect(user.profile.display_name).to be_blank
+    end
+
     # Both passed the uniqueness check; the database's unique index lets only
     # one of them have it.
     it "falls back when someone else signs up with the same handle at the same moment" do
@@ -99,7 +114,7 @@ RSpec.describe "Signing up with a claimed handle", type: :request do
 
     def google(**params)
       post "/users/auth/google", params: { id_token: "fake.id.token", terms_accepted: true, **params }, as: :json
-      User.find_by(email: "mira@example.com")
+      User.find_by(email: payload.fetch("email"))
     end
 
     it "gives a new account the claimed handle" do
@@ -135,6 +150,15 @@ RSpec.describe "Signing up with a claimed handle", type: :request do
 
       expect(response).to have_http_status(:ok)
       expect(user.profile.handle).to start_with("mira-")
+      expect(user.profile.is_public?).to be(false)
+    end
+
+    it "does not disguise a protected email base with the random fan suffix" do
+      payload["email"] = "microsoft@example.com"
+      user = google(as: "fan")
+
+      expect(response).to have_http_status(:ok)
+      expect(user.profile.handle).to start_with("member-")
       expect(user.profile.is_public?).to be(false)
     end
   end

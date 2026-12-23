@@ -9,6 +9,7 @@ json.location profile.location
 json.website profile.website
 json.accent profile.accent
 json.verified profile.verified_badge?
+json.official_organization profile.official_brand&.name
 json.socials profile.socials
 json.social_order profile.social_order
 json.avatar_url(profile.user.avatar.present? ? profile.user.avatar.url : nil)

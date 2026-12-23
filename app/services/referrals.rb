@@ -15,6 +15,8 @@ module Referrals
   YEARLY_CAP = 12
   REWARDED = "referral.rewarded".freeze   # on the referrer
   WELCOMED = "referral.welcome_credit".freeze # on the new customer
+  REF_HANDLE_SQL = "LOWER(users.signup_attribution -> 'params' ->> 'ref')".freeze
+  REF_PROFILE_SQL = "users.signup_attribution -> 'referral_profile_id'".freeze
 
   module_function
 
@@ -23,10 +25,30 @@ module Referrals
     handle ? "#{SalesMessages.app_origin}/register?ref=#{handle.downcase}" : nil
   end
 
+  # Freeze legacy referrals before either address changes hands. New signups
+  # already have a server-set profile id or JSON null for an unowned address.
+  def preserve_for_rename!(old_handle, new_handle)
+    handles = [ old_handle.downcase, new_handle.downcase ]
+    return if handles.first == handles.last
+
+    User.where("#{REF_HANDLE_SQL} IN (?) AND #{REF_PROFILE_SQL} IS NULL", handles).update_all(<<~SQL.squish)
+      signup_attribution = signup_attribution || jsonb_build_object(
+        'referral_profile_id', (SELECT id FROM profiles WHERE LOWER(profiles.handle) = #{REF_HANDLE_SQL})
+      )
+    SQL
+  end
+
   def summary(user, now: Time.current)
-    handle = user.profile&.handle.to_s.downcase
+    profile = user.profile
     # Creators who joined through them; a fan counts once they make a page.
-    referred = handle.present? ? User.creators.where("users.signup_attribution -> 'params' ->> 'ref' = ?", handle) : User.none
+    referred = if profile
+      User.creators.where(
+        "#{REF_PROFILE_SQL} = ?::jsonb OR (#{REF_PROFILE_SQL} IS NULL AND #{REF_HANDLE_SQL} = ?)",
+        profile.id.to_json, profile.handle.downcase
+      )
+    else
+      User.none
+    end
     earned = AccountEvent.named(REWARDED).where(user: user)
     this_year = earned.where(occurred_at: (now - 1.year)..now).count
     {
@@ -71,7 +93,14 @@ module Referrals
     ref = SignupAttribution.ref_of(customer)
     return nil if ref.blank?
 
-    profile = Profile.where("LOWER(handle) = ?", ref.downcase).includes(:user).first
+    profile = if customer.signup_attribution.key?("referral_profile_id")
+      id = customer.signup_attribution["referral_profile_id"]
+      return nil unless id.is_a?(Integer)
+
+      Profile.includes(:user).find_by(id: id)
+    else
+      Profile.includes(:user).find_by("LOWER(handle) = ?", ref.downcase)
+    end
     referrer = profile&.user
     return nil if referrer.nil? || referrer.id == customer.id || referrer.staff?
 
