@@ -85,7 +85,7 @@ class Profile < ApplicationRecord
   # (CREATOR_PAGES.md §7). CREATOR_FEATURES=posts switches one on for all.
   GLOBAL_FEATURES = %w[posts members].freeze
   # A pilot grant belongs to one profile, never to CREATOR_FEATURES.
-  FEATURES = (GLOBAL_FEATURES + %w[photo_uploads]).freeze
+  FEATURES = (GLOBAL_FEATURES + %w[photo_uploads photo_auto_approval]).freeze
 
   belongs_to :user
   has_many :posts, dependent: :destroy
@@ -190,11 +190,19 @@ class Profile < ApplicationRecord
     name = name.to_s
     raise ArgumentError, "Unknown feature: #{name}" unless FEATURES.include?(name)
 
-    with_lock { update!(features: (Array(features) | [ name ])) }
+    with_lock do
+      if name == "photo_auto_approval" && !feature?(:photo_uploads)
+        raise ArgumentError, "Grant photo_uploads before photo_auto_approval."
+      end
+
+      update!(features: (Array(features) | [ name ]))
+    end
   end
 
   def disable_feature!(name)
-    with_lock { update!(features: Array(features) - [ name.to_s ]) }
+    removed = [ name.to_s ]
+    removed << "photo_auto_approval" if name.to_s == "photo_uploads"
+    with_lock { update!(features: Array(features) - removed) }
   end
 
   def published?

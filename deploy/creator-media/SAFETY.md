@@ -19,7 +19,8 @@ to approve, not evidence of compliance. No automatic report is filed.
    published contact, notice/counter-notice process and repeat-infringer
    procedure. These are external launch requirements, not settings.
 3. Choose exactly one mode. For the [manual pilot](#phase-1-manual-pilot),
-   no Hive account is required. For global intake, obtain approval and an Enterprise **Combined** project for
+   no Hive account is required. For the [hybrid pilot](#phase-2-hybrid-pilot)
+   or global intake, obtain approval and an Enterprise **Combined** project for
    [Hive with Thorn](https://docs.thehive.ai/docs/csam-detection-combined-api)
    or implement and independently validate another approved provider.
    This adapter is **not** a direct PhotoDNA or Safer integration. Confirm
@@ -61,8 +62,8 @@ Configure the web and worker consistently. Never paste keys into chat.
 | Setting | Requirement |
 | --- | --- |
 | MEDIA_BUCKET / MEDIA_REGION / MEDIA_MODERATION | Dedicated normal bucket / us-east-1 / rekognition. Never off. |
-| CHILD_SAFETY_PROVIDER | `manual_review` (pilot only) or `hive_combined` (global); no automatic fallback |
-| HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required only for `hive_combined`. Exact approved Combined project and its secret |
+| CHILD_SAFETY_PROVIDER | `manual_review` or `hybrid` (invitation only), or `hive_combined` (global); no automatic fallback |
+| HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required for `hybrid` and `hive_combined`. Exact approved Combined project and its secret |
 | CHILD_SAFETY_EMAIL | Single monitored pager address; test acknowledgment and escalation |
 | CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of at least two trained current admins. Restricts pilot reviews and child reports, not vault access. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
@@ -142,7 +143,52 @@ not a clearance or a report. Complete the safeguards above except Hive enrollmen
    Revocation or a global pause stops new pilot processing and approvals,
    not rejection, escalation, or incident recovery. It is not a takedown of
    existing approved media. Reconcile outstanding jobs and pilot holds
-   before changing modes. **Switching to Hive is a separate global rollout.**
+   before changing modes. **Do not use the global `hive_combined` mode for either pilot.**
+
+## Phase 2: hybrid pilot
+
+This mode adds automatic photo approval for selected creators without opening
+global intake. It requires **both** Hive Combined and Rekognition. Continue
+using Phase 1 if Hive is not enrolled. Never interpret an outage as clearance.
+
+1. Complete the safeguards above, validate both providers in staging and
+   compare earlier manual decisions with the recorded Rekognition flags.
+   Document safety approval and the specific trusted creator accounts.
+   Resolve outstanding reviews and drain jobs before switching modes. Pause
+   intake on web and workers, expire outstanding upload targets and reconcile
+   pending assets. Workers refuse to release photos from a different mode.
+2. Deploy the gated web, workers and review UI with `MEDIA_UPLOADS_ENABLED=false`.
+   Set `CHILD_SAFETY_PROVIDER=hybrid`, the approved Hive settings,
+   `MEDIA_REGION=us-east-1` and `MEDIA_MODERATION=rekognition` consistently.
+   Verify each creator's identity, then check the two grants and the
+   **selected creator policy** on every node before authorizing intake:
+
+   ```sh
+   bin/rails "thinly:creator_pages:enable[examplecreator,photo_uploads]"
+   bin/rails "thinly:creator_pages:enable[examplecreator,photo_auto_approval]"
+   bin/rails runner deploy/creator-media/check_safety.rb examplecreator
+   ```
+
+   Both grants are per profile. Neither paid verification nor
+   `CREATOR_FEATURES` conveys trust. Without the second grant, even clean
+   photos still require a responder. Without the first, uploads are denied.
+3. After staging drills and sign-off, enable intake as in Phase 1. Expect
+   **global intake disabled** even when the selected creator can upload.
+   Test post photos and covers, including one flagged photo in a carousel:
+
+   | Result | Action |
+   | --- | --- |
+   | Trusted at upload and release, Hive clear, Rekognition OK | Ready without a reviewer. Respect the creator's draft, schedule, cover selection and audience. |
+   | Ordinary flag from either check, or no auto-approval grant | Private responder review as in Phase 1. A single held photo blocks publication of the whole post. |
+   | Child-safety signal | Restricted case, no variants or ordinary review. Follow the incident procedure immediately. |
+   | Provider failure or incomplete result | No release. Monitor retries, provider health and the job backlog. |
+
+4. To return one creator to human review, use
+   `bin/rails "thinly:creator_pages:disable[examplecreator,photo_auto_approval]"`.
+   Removing `photo_uploads` also removes auto-approval. Neither grants nor
+   retries automatically release held photos. Existing published material
+   requires a separate takedown. Keep the emergency pause and recovery
+   procedures from Phase 1 in place.
 
 ## Respond immediately
 

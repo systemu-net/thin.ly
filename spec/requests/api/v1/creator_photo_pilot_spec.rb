@@ -12,12 +12,13 @@ RSpec.describe "Creator photo pilot", type: :request do
   let(:client) { Aws::Rekognition::Client.new(region: "us-east-1", stub_responses: true) }
   let(:bytes) { File.binread(PhotoFixtures.make(dir.join("test.jpg"), "-size", "320x200", "xc:gray")) }
   let(:queue) { "/api/v1/admin/held_photos" }
+  let(:mode) { "manual_review" }
 
   before do
     profile.enable_feature!(:photo_uploads)
     stub_const("ENV", ENV.to_h.except("HIVE_CSA_PROJECT_ID", "HIVE_CSA_API_KEY").merge(
       "MEDIA_BUCKET" => "creator-store", "MEDIA_UPLOADS_ENABLED" => "true", "MEDIA_REGION" => "us-east-1",
-      "MEDIA_MODERATION" => "rekognition", "CHILD_SAFETY_PROVIDER" => "manual_review",
+      "MEDIA_MODERATION" => "rekognition", "CHILD_SAFETY_PROVIDER" => mode,
       "CHILD_SAFETY_EMAIL" => "safety@example.org", "CHILD_SAFETY_ADMIN_IDS" => "#{reviewer.id},#{backup.id}",
       "CHILD_SAFETY_BUCKET" => "separate-vault", "CHILD_SAFETY_RUNBOOK_APPROVED" => "true",
       "CHILD_SAFETY_KMS_KEY_ARN" => "arn:aws:kms:us-east-1:123456789012:key/test-key"
@@ -25,7 +26,8 @@ RSpec.describe "Creator photo pilot", type: :request do
     allow(Rails.env).to receive(:production?).and_return(true)
     allow(MediaStorage).to receive(:backend).and_return(storage)
     allow(MediaModeration).to receive(:current).and_return(MediaModeration::Rekognition.new(client: client))
-    expect(ChildSafety::HiveCombined).not_to receive(:new)
+    client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [] })
+    expect(ChildSafety::HiveCombined).not_to receive(:new) if mode == "manual_review"
   end
 
   after { FileUtils.rm_rf(dir) }
@@ -43,13 +45,18 @@ RSpec.describe "Creator photo pilot", type: :request do
     patch "#{queue}/#{photo.id}", params: { decision: decision, review_token: token }, headers: auth_headers(as), as: :json
   end
 
-  def upload
+  def staged_photo
     start(size: bytes.bytesize)
     photo = MediaAsset.find(response.parsed_body.dig("media", "id"))
     storage.write(photo.upload_key, bytes)
+    photo
+  end
+
+  def upload(status: "held")
+    photo = staged_photo
     post "/api/v1/media/#{photo.id}/complete", headers: auth_headers(creator)
     expect(response).to have_http_status(:accepted)
-    expect(photo.reload).to be_held
+    expect(photo.reload.status).to eq(status)
     photo
   end
 
@@ -87,8 +94,122 @@ RSpec.describe "Creator photo pilot", type: :request do
     expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
   end
 
+  describe "hybrid moderation", if: PhotoFixtures.imagemagick? do
+    let(:mode) { "hybrid" }
+    let(:checker) { instance_double(ChildSafety::HiveCombined, check: :clear) }
+
+    before do
+      ENV.update("HIVE_CSA_PROJECT_ID" => "test-project", "HIVE_CSA_API_KEY" => "dummy")
+      allow(ChildSafety::HiveCombined).to receive(:new).and_return(checker)
+      profile.enable_feature!(:photo_auto_approval)
+    end
+
+    it "releases clean photos for posts and covers after both checks without a review" do
+      photo = upload(status: "ready")
+      expect(photo.moderation).to include("auto_approved" => true, "child_safety_decision" => "clear",
+                                         "rekognition_decision" => "ok", "review_mode" => "hybrid")
+      expect(storage.head(photo.upload_key)).to be_nil
+      post "/api/v1/posts", params: { photo_ids: [ photo.id ], status: "published" }, headers: auth_headers(creator), as: :json
+      expect(profile.posts.sole).to be_published
+      cover = upload(status: "ready")
+      put "/api/v1/profile/cover", params: { media_id: cover.id }, headers: auth_headers(creator), as: :json
+      expect(response.parsed_body).to include("cover_photo_status" => "ready")
+      get "/api/v1/profiles/#{profile.handle}"
+      expect(response.parsed_body.dig("cover_photo", "src")).to include("/public/")
+      expect(checker).to have_received(:check).twice
+      expect(client.api_requests.pluck(:operation_name)).to eq([ :detect_moderation_labels ] * 2)
+      expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+    end
+
+    it "retries original cleanup after automatic approval without rechecking or deleting the published variants" do
+      allow(storage).to receive(:delete).and_raise(IOError)
+      photo = upload(status: "ready")
+      expect(MediaFileCleanup.sole.media_asset_id).to eq(photo.id)
+      expect(storage.head(photo.upload_key)).to be_present
+      allow(storage).to receive(:delete).and_call_original
+      MediaSafetyRecoveryJob.new.perform
+      expect(storage.head(photo.upload_key)).to be_nil
+      expect(storage.head(photo.variants.dig("grid", "key"))).to be_present
+      expect(checker).to have_received(:check).once
+    end
+
+    it "keeps a flagged cover private until a named responder reviews it" do
+      allow(checker).to receive(:check).and_return(:hold)
+      photo = upload
+      put "/api/v1/profile/cover", params: { media_id: photo.id }, headers: auth_headers(creator), as: :json
+      expect(response.parsed_body).to include("cover_photo_status" => "held", "cover_photo" => nil)
+      expect(photo.variants.values.pluck("key")).to all(start_with("media/private/"))
+      expect(storage.head(photo.upload_key)).to be_present
+      expect(MediaAsset.reviewable_by(create(:user, role: "admin"))).to be_empty
+      get queue, headers: auth_headers(reviewer)
+      expect(response.parsed_body["photos"].sole).to include("manual_review" => true, "flagged" => true, "preview" => nil)
+      decide(photo, "allow")
+      expect(response).to have_http_status(:conflict)
+      decide(photo, "allow", token: preview(photo).fetch("review_token"))
+      expect(profile.reload.cover_photo_json[:src]).to include("/public/")
+      expect(storage.head(photo.upload_key)).to be_nil
+    end
+
+    it "blocks the whole post for one Rekognition flag and keeps the members-only audience" do
+      profile.enable_feature!(:members)
+      clean = upload(status: "ready")
+      client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] })
+      flagged = upload
+      expect(MediaAsset.reviewable_by(reviewer)).to contain_exactly(flagged)
+      expect(flagged.moderation).to include("auto_approved" => false, "rekognition_decision" => "hold")
+      post "/api/v1/posts", params: { photo_ids: [ clean.id, flagged.id ], status: "draft", audience: "members" },
+           headers: auth_headers(creator), as: :json
+      draft = profile.posts.sole
+      expect { draft.publish! }.to raise_error(ActiveRecord::RecordInvalid, /review/)
+      decide(flagged, "allow", token: preview(flagged).fetch("review_token"))
+      draft.reload.publish!
+      expect(draft.photos.map { |p| p.url("grid") }).to all(include("/private/", "?sig="))
+    end
+
+    it "does not retroactively grant trust or release a photo after revocation mid-scan" do
+      profile.disable_feature!(:photo_auto_approval)
+      allow(checker).to receive(:check) { profile.enable_feature!(:photo_auto_approval); :clear }
+      expect(upload.moderation).to include("auto_eligible" => false, "auto_approved" => false)
+      allow(checker).to receive(:check) { profile.disable_feature!(:photo_auto_approval); :clear }
+      expect(upload.moderation).to include("auto_eligible" => true, "auto_approved" => false)
+      expect(MediaAsset.reviewable_by(reviewer).count).to eq(2)
+    end
+
+    it "retries without releasing files on provider errors, incomplete scans or a different worker mode" do
+      photo = staged_photo
+      photo.update!(status: "uploaded")
+      ENV["CHILD_SAFETY_PROVIDER"] = "hive_combined"
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      ENV["CHILD_SAFETY_PROVIDER"] = mode
+      allow(checker).to receive(:check).and_raise(ChildSafety::Unavailable)
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      allow(checker).to receive(:check).and_return(:clear)
+      client.stub_responses(:detect_moderation_labels, { moderation_labels: [] })
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      expect(photo.reload).to have_attributes(status: "processing", variants: {})
+      expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+      expect(storage.head(photo.upload_key)).to be_present
+      client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [] })
+      MediaProcessJob.new.perform(photo.id)
+      expect(photo.reload).to be_ready
+    end
+
+    it "routes a restricted signal directly to preservation without creating a review preview" do
+      allow(checker).to receive(:check).and_return(ChildSafety::Signal.new(:match, "test-task"))
+      vault = instance_double(ChildSafety::Vault)
+      allow(ChildSafety::Vault).to receive(:new).and_return(vault)
+      expect(vault).to receive(:preserve!)
+      photo = upload(status: "failed")
+      expect(client.api_requests).to be_empty
+      expect(photo.variants).to be_empty
+      expect(MediaSafetyCase.sole.media_asset_id).to eq(photo.id)
+      expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+    end
+  end
+
   describe "review", if: PhotoFixtures.imagemagick? do
     it "keeps even clean photos private until a responder allows them, then releases the cover" do
+      profile.enable_feature!(:photo_auto_approval)
       photo = upload
       expect(client.api_requests.pluck(:operation_name)).to eq([ :detect_moderation_labels ])
       expect(photo.moderation).to include("decision" => "hold", "rekognition_decision" => "ok")
@@ -146,7 +267,7 @@ RSpec.describe "Creator photo pilot", type: :request do
     end
 
     it "records flags and supports rejection, but never approval after revocation or a pause" do
-      client.stub_responses(:detect_moderation_labels, { moderation_labels: [ { name: "Violence", confidence: 96.0 } ] })
+      client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 96.0 } ] })
       photo = upload
       expect(photo.moderation["rekognition_decision"]).to eq("hold")
       keys = photo.variants.values.pluck("key") + [ photo.upload_key ]
