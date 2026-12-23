@@ -50,9 +50,18 @@ RSpec.describe "Web Vitals", type: :request do
       expect(WebVitalBucket.count).to eq(0)
 
       with_fake_redis do
-        30.times { send_vitals({ LCP: 900 }) }
-        send_vitals({ LCP: 900 })
-        expect(response).to have_http_status(:too_many_requests)
+        travel_to(Time.utc(2026, 11, 28, 12, 0, 59)) do
+          30.times { send_vitals({ LCP: 900 }) }
+          expect(response).to have_http_status(:no_content)
+
+          send_vitals({ LCP: 900 })
+          expect(response).to have_http_status(:too_many_requests)
+        end
+
+        travel_to(Time.utc(2026, 11, 28, 12, 1, 0)) do
+          send_vitals({ LCP: 900 })
+          expect(response).to have_http_status(:no_content)
+        end
       end
     end
   end
