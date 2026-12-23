@@ -42,6 +42,11 @@ RSpec.describe MediaModeration do
       expect(described_class.new(client: client).check(photo)[:decision]).to eq(:ok)
     end
 
+    it "does not interpret a partial label as a clean result" do
+      client.stub_responses(:detect_moderation_labels, { moderation_labels: [ { name: "Violence" } ] })
+      expect { described_class.new(client: client).check(photo) }.to raise_error(ChildSafety::Unavailable)
+    end
+
     it "sends Rekognition a JPEG, which is what it reads" do
       labels
       sent = nil

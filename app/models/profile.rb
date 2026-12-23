@@ -83,7 +83,9 @@ class Profile < ApplicationRecord
 
   # Creator-page features, switched on per creator first and then for everyone
   # (CREATOR_PAGES.md §7). CREATOR_FEATURES=posts switches one on for all.
-  FEATURES = %w[posts members].freeze
+  GLOBAL_FEATURES = %w[posts members].freeze
+  # A pilot grant belongs to one profile, never to CREATOR_FEATURES.
+  FEATURES = (GLOBAL_FEATURES + %w[photo_uploads]).freeze
 
   belongs_to :user
   has_many :posts, dependent: :destroy
@@ -173,7 +175,7 @@ class Profile < ApplicationRecord
   end
 
   def self.features_for_everyone
-    ENV["CREATOR_FEATURES"].to_s.split(",").map { |name| name.strip.downcase } & FEATURES
+    ENV["CREATOR_FEATURES"].to_s.split(",").map { |name| name.strip.downcase } & GLOBAL_FEATURES
   end
 
   def feature?(name)
@@ -188,11 +190,11 @@ class Profile < ApplicationRecord
     name = name.to_s
     raise ArgumentError, "Unknown feature: #{name}" unless FEATURES.include?(name)
 
-    update!(features: (Array(features) | [ name ]))
+    with_lock { update!(features: (Array(features) | [ name ])) }
   end
 
   def disable_feature!(name)
-    update!(features: Array(features) - [ name.to_s ])
+    with_lock { update!(features: Array(features) - [ name.to_s ]) }
   end
 
   def published?

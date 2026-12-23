@@ -6,7 +6,7 @@
 #   MEDIA_MODERATION=off           local use only; production intake closes
 #
 # Development and test let everything through, so local work never calls AWS.
-# The child-safety check precedes this separate, ordinary review queue.
+# In the manual pilot, these labels inform review but never release a photo.
 module MediaModeration
   module_function
 
@@ -51,6 +51,10 @@ module MediaModeration
     def check(path)
       response = client.detect_moderation_labels(image: { bytes: jpeg(path) }, min_confidence: 50)
       labels = response.moderation_labels.map do |label|
+        unless label.name.present? && label.confidence.is_a?(Numeric) && label.confidence.between?(0, 100)
+          raise ChildSafety::Unavailable, "Invalid Rekognition label"
+        end
+
         { "name" => label.name, "parent" => label.parent_name.presence, "confidence" => label.confidence.to_f.round(1) }.compact
       end
       hold = labels.any? do |label|

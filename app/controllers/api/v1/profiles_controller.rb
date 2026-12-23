@@ -48,6 +48,10 @@ module Api
       # A photo the owner just uploaded (POST /api/v1/media) becomes the wide
       # photo across the top of their page. The one it replaces is deleted.
       def update_cover
+        unless MediaStorage.photo_uploads_enabled?(current_user)
+          return render json: { error: "Cover uploads are unavailable for this account." }, status: :service_unavailable
+        end
+
         @profile = current_profile
         asset = current_user.media_assets.find_by(id: params[:media_id])
         return render json: { error: "Photo not found" }, status: :not_found unless asset

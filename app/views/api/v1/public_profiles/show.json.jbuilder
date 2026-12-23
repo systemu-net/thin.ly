@@ -11,7 +11,7 @@ else
   json.is_owner @is_owner
   # Which photo is the cover, and whether visitors see it yet: for the owner only.
   json.merge! @profile.cover_owner_json if @is_owner
-  json.photo_uploads_enabled MediaStorage.photo_uploads_enabled? if @is_owner
+  json.photo_uploads_enabled MediaStorage.photo_uploads_enabled?(current_user) if @is_owner
   json.private false
   # Whether visitors can see it (false only ever reaches the page's owner).
   json.is_public @profile.is_public?

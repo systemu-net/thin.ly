@@ -22,7 +22,7 @@
 #  index_media_safety_cases_on_media_asset_id  (media_asset_id) UNIQUE
 #
 class MediaSafetyCase < ApplicationRecord
-  validates :signal, inclusion: { in: %w[match classifier] }
+  validates :signal, inclusion: { in: %w[match classifier manual] }
   validates :upload_key, format: { with: %r{\Amedia/uploads/[a-z0-9]+\z} }
 
   scope :incomplete, -> { where("alerted_at IS NULL OR preserved_at IS NULL OR source_removed_at IS NULL") }

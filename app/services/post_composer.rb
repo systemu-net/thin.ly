@@ -87,6 +87,9 @@ class PostComposer
     found = user.media_assets.where(id: ids).where(post_id: [ nil, post.id ]).index_by(&:id)
     missing = ids - found.keys
     raise ArgumentError, "One of those photos isn't yours to use, or is in another post." if missing.any?
+    if found.values.any? { |asset| !asset.post_id? } && !MediaStorage.photo_uploads_enabled?(user)
+      raise ArgumentError, "Photo uploads are unavailable for this account."
+    end
 
     usable = found.values.reject { |asset| asset.status.in?(%w[uploading failed]) }
     raise ArgumentError, "A photo hasn't finished uploading, or couldn't be used." if usable.size != found.size
