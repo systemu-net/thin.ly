@@ -58,6 +58,25 @@ how to tell it worked. Written on 2026-11-28 from the code as it stands then.
 - In production the frontend always calls `https://thin.ly`, so it needs no new
   settings.
 
+**Retiring the standalone landing-page builder**
+- Ship the onetime UI sync before or with the Rails removal. The old sales
+  cockpit expects a report that the new API no longer returns. No migration
+  is required. Keep historical records and uploads; shop covers share storage.
+- Before cutover, inventory published hosts and notify affected owners.
+  Check for pending publish/unpublish requests and reconcile removals before
+  replacing workers. The retired Sidekiq jobs discard late retries.
+- The Cloudflare Worker can serve HTML independently of Rails. Replace only
+  its legacy GitHub Pages fetch branch with a 410 response for retired hosts.
+  Preserve the apex, www, app, media, and other active host routes. Purge
+  cached responses for the affected hosts. Never infer a profile handle from
+  a page code or redirect visitors to an unrelated account.
+- After confirming the publishing target is dedicated to the builder, disable
+  GitHub Pages for that target and check that direct origin URLs no longer
+  serve the content. Keep the archive private. Retire publisher-only credentials
+  after checking for other consumers.
+- Check a retired host and its origin, a short link, a profile with a dotted
+  handle, and the profile's QR code. Old editor bookmarks should open Home.
+
 **Migrations**
 - Elastic Beanstalk's Ruby platform runs `rake db:migrate` during a deploy
   unless `RAILS_SKIP_MIGRATIONS=true`. The July migration (`d1f1715`) relied on

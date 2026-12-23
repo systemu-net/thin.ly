@@ -139,7 +139,7 @@ Response:
       "features": [
         {"name": "links", "limit": 50, "used": 0},
         {"name": "qr_codes", "limit": 5, "used": 0},
-        {"name": "brand_pages", "limit": 1, "used": 0}
+        {"name": "campaigns", "limit": 3, "used": 0}
       ]
     }
   }
@@ -178,46 +178,10 @@ Response:
 }
 ```
 
-## Usage in Brand Pages
+## Profile bio pages
 
-The `avatar_url` is now available in your user object and can be used as the `profileImage` in your brand pages:
-
-```javascript
-// Frontend example - Using user's avatar in brand page
-
-// 1. Fetch current user with avatar
-const response = await fetch('http://localhost:3000/api/v1/current_user', {
-  headers: { 'Authorization': `Bearer ${authToken}` }
-});
-const data = await response.json();
-const currentUser = data.user; // Extract user from nested response
-
-// 2. Use avatar_url in brand page content
-const brandPageContent = {
-  button: "rounded",
-  social: {
-    fb: "https://www.facebook.com/...",
-    linkedin: "https://www.linkedin.com/in/..."
-  },
-  textColor: "#fff",
-  fontFamily: "rubik",
-  buttonColor: "#596289",
-  gradientEnd: "#d8b0c8",
-  profileImage: currentUser.avatar_url, // ← Use user's uploaded avatar from S3
-  gradientStart: "#5b90bc",
-  backgroundType: "gradient",
-  gradientDirection: "to bottom"
-};
-
-// currentUser object structure:
-// {
-//   id: 19,
-//   email: "test123@example.com",
-//   avatar_url: "http://thinly.s3.amazonaws.com/uploads/user/avatar/19/avatar_035228ed-c145-4c39-95aa-29bb684bc6c6.jpg",
-//   role: "admin",
-//   plan: { name: "Free", features: [...] }
-// }
-```
+The owner and public profile endpoints use the user's current avatar as
+`avatar_url`. No separate profile image needs to be copied or republished.
 
 ## S3 Storage Details
 
@@ -279,8 +243,7 @@ Ready to deploy! The implementation:
 
 1. **Deploy to production** - No additional configuration needed
 2. **Update frontend** - Integrate avatar upload in user profile UI
-3. **Use in brand pages** - Set `profileImage: user.avatar_url` in content JSON
-4. **Optional enhancements**:
+3. **Optional enhancements**:
    - Add image resizing with MiniMagick/RMagick
    - Create thumbnail versions
    - Add file size validation

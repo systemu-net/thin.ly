@@ -61,12 +61,6 @@ RSpec.describe QrCode, type: :model do
       assoc = described_class.reflect_on_association(:resources)
       expect(assoc.macro).to eq(:has_many)
     end
-
-    it 'has many brand_pages through resources' do
-      assoc = described_class.reflect_on_association(:brand_pages)
-      expect(assoc.macro).to eq(:has_many)
-      expect(assoc.options[:through]).to eq(:resources)
-    end
   end
 
   describe '#scans_count' do

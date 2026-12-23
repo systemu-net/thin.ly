@@ -13,9 +13,6 @@ json.user do
   json.photo_uploads_enabled MediaStorage.photo_uploads_enabled?
   # Phase 3: memberships, switched on per creator the same way.
   json.members_enabled(current_user.onboarding != "fan" && current_user.profile&.members_enabled? || false)
-  # Landing pages aren't sold any more (2026-11-28); the menu shows them only
-  # to accounts that already have one, and those keep working.
-  json.has_landing_pages current_user.brand_pages.exists?
   json.plan do
     json.name current_user.plan.name
     json.features @features

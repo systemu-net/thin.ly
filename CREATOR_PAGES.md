@@ -287,7 +287,7 @@ early. Social features then make the pages feel alive.
 3. Run the five migrations (`20261127140001` to `140005`). `media_cleanup` is in `config/schedule.yml`.
 4. Legal: Terms update (user content), community guidelines, registering a DMCA agent, and a child-safety reporting runbook before phase 2 makes photos public.
 
-**Development note (fixed 2026-11-27).** Development no longer writes to the real S3 bucket. Avatars, QR codes and page-builder images are kept under `public/uploads` and served at `/uploads/...`; creator-page photos stay in `tmp/media`. Test runs use `tmp/uploads-test`. One setting decides all of it (`UploadStorage` in `config/initializers/carrierwave.rb`), and `UPLOADS_STORAGE=s3` opts development back into the real buckets on purpose. `bin/rails thinly:dev:rebuild_uploads` remakes, locally, the avatars and QR codes that older local records point to.
+**Development note (fixed 2026-11-27).** Development no longer writes to the real S3 bucket. Avatars, QR codes and shop covers are kept under `public/uploads` and served at `/uploads/...`; creator-page photos stay in `tmp/media`. Test runs use `tmp/uploads-test`. One setting decides all of it (`UploadStorage` in `config/initializers/carrierwave.rb`), and `UPLOADS_STORAGE=s3` opts development back into the real buckets on purpose. `bin/rails thinly:dev:rebuild_uploads` remakes, locally, the avatars and QR codes that older local records point to.
 
 ### Phase 2: Posts and the grid (~2 weeks)
 

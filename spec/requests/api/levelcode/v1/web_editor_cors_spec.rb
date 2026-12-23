@@ -288,9 +288,9 @@ RSpec.describe "LevelCode API CORS for the web editor", type: :request do
         expect(allow_origin).to eq("https://thin.ly")
       end
 
-      it "still reach the track beacon from a published page, and only that" do
+      it "do not grant retired page subdomains access to the beacon or the editor" do
         preflight("/api/v1/track/view", origin: "https://l381z6.thin.ly", headers: "content-type")
-        expect(allow_origin).to eq("https://l381z6.thin.ly")
+        expect(allow_origin).to be_nil
 
         preflight(gateway, origin: "https://l381z6.thin.ly")
         expect(allow_origin).to be_nil

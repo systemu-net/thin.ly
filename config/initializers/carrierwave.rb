@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Where uploaded files are kept: avatars and QR codes (CarrierWave, below),
-# page-builder images (S3Uploads) and creator-page photos (MediaStorage).
+# shop covers (S3Uploads) and creator-page photos (MediaStorage).
 #
 # Production: the real S3 buckets.
 # Development: this machine. Files go under public/uploads and are served at

@@ -15,7 +15,6 @@ gem "anthropic", "~> 2.23"
 gem "aws-sdk-s3", "~> 1.249"
 gem "rack-cors", "~> 3.0"
 gem "rails", "~> 8.1.4", ">= 8.1.4.1"
-gem "rest-client", "~> 2.1"
 gem "rqrcode", "~> 3.2"
 gem "ruby-openai", "~> 8.3.0"
 gem "sidekiq", "~> 8.1"
@@ -65,8 +64,6 @@ group :development do
 end
 
 gem "ostruct", "~> 0.6.3"
-
-gem "octokit", "~> 10.0"
 
 gem "googleauth", "~> 1.18"
 gem "google-apis-safebrowsing_v4", "~> 0.24.0"

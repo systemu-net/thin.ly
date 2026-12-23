@@ -6,7 +6,6 @@
 #   saved     — money the retention features kept (fixed cards, talked-out cancellations)
 #   funnel    — last 30 days of signups: made a link, got a click, started paying
 #   earning_pages — personal pages that got paid in the last 30 days (PageMetrics)
-#   landing_pages — who uses landing pages now (PageMetrics)
 #   save_list — paying customers at risk, worst first (AccountHealth)
 #   leads     — free accounts ready to pay (LeadSignals)
 #   reps      — who brought in which customers through their ?ref= link
@@ -40,7 +39,6 @@ class SalesCockpit
       weekly_results: WeeklyResults.experiment(now: @now),
       funnel: funnel,
       earning_pages: earning_pages,
-      landing_pages: PageMetrics.landing(now: @now),
       save_list: AccountHealth.save_list(now: @now, limit: @limit),
       leads: LeadSignals.leads(now: @now, limit: @limit, reps: reps.transform_values { true }),
       reps: rep_rows(reps),

@@ -231,28 +231,6 @@ Rails.application.routes.draw do
 
       resources :subscriptions, only: %i[index create destroy]
 
-      resources :brand_pages, param: :lookup_code do
-        collection do
-          post :generate
-          post :preview
-          get :analytics
-        end
-
-        member do
-          post :publish
-          post :unpublish
-        end
-
-        # Nested resources for managing resources (links, qr_codes, etc) on brand pages
-        scope module: :brand_pages do
-          resources :resources, param: :id do
-            collection do
-              patch :reorder
-            end
-          end
-        end
-      end
-
       # Stripe events on creators' connected accounts (thin.ly Support). Its own
       # controller and its own signing secret; declared before the platform
       # webhook so it can never be shadowed by it.
@@ -290,17 +268,6 @@ Rails.application.routes.draw do
 
       # Aggregate analytics across the current user's links
       get "/analytics/clicks_timeline", to: "analytics#clicks_timeline"
-
-      # Track page views
-      match "/track/view", to: "track#cors_preflight", via: [ :options ]
-      post "/track/view", to: "track#view"
-
-      # Page views analytics
-      resources :page_views, only: [ :index ] do
-        collection do
-          get :by_brand_page
-        end
-      end
 
       # ---- Creator pages, phase 1 (CREATOR_PAGES.md) ----
       # Fan accounts: sign in or up with an emailed code, no password.
@@ -433,6 +400,9 @@ Rails.application.routes.draw do
   # of resolving as a short code.
   # Levelcode::Hosts is the same answer static#ui acts on, so routing and dispatch cannot disagree.
   constraints(->(req) { !Levelcode::Hosts.current.include?(req.host) }) do
+    # Old builder bookmarks go to Home, which resolves the signed-in profile.
+    get "/pages(/*path)", to: redirect("/", status: 302)
+    get "/pages-mockup(/*path)", to: redirect("/", status: 302)
     get "/:lookup_code" => "api/v1/links#lookup_code", as: :lookup_code, constraints: { lookup_code: /[a-zA-Z0-9]{7}/ }
   end
   # A creator's page. Handles can contain dots, and sign-up makes many that do

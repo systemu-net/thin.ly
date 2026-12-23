@@ -27,20 +27,6 @@ Rails.application.config.middleware.insert_before 0, Rack::Cors do
     )
   end
 
-  # Published link-in-bio pages are served from per-user subdomains
-  # (e.g. https://john.thin.ly). They are untrusted/public origins, so rather
-  # than adding them to the catch-all above they may only reach the analytics
-  # tracking endpoints. Without this, the browser's CORS preflight blocks the
-  # page-view beacon and no views are recorded.
-  allow do
-    origins(%r{\Ahttps://[a-z0-9_-]+\.thin\.ly\z}i)
-    resource(
-      "/api/v1/track/*",
-      headers: :any,
-      methods: [ :post, :options ]
-    )
-  end
-
   # Conversion beacon: /t.js runs on customers' own sites, so this one endpoint
   # answers any origin. It carries no credentials and returns no data.
   allow do

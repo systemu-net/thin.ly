@@ -7,7 +7,7 @@ is assumed to pay off without a number to check it against.
 
 | # | Feature | Where | What it measures in the cockpit |
 |---|---------|-------|---------------------------------|
-| 1 | Sales cockpit | `/sales` (roles `sales`, `admin`) | MRR, the pace to the goal, pages that earn, movements, customers to save, leads, who uses landing pages, who brought in whom |
+| 1 | Sales cockpit | `/sales` (roles `sales`, `admin`) | MRR, the pace to the goal, pages that earn, movements, customers to save, leads, who brought in whom |
 | 2 | Failed-payment recovery | banner + Billing page + 3 emails | failed cards fixed ÷ failed (industry median ≈ 13%) |
 | 3 | Cancel flow with offers | Billing → Cancel plan | stayed ÷ decided (good flows keep 15–30%), top reasons |
 | 4 | Weekly results email | Mondays, with a 10% holdout | cancellations: gets it vs held out, with a p-value |

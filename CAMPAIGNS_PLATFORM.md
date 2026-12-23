@@ -9,8 +9,8 @@ side specifically, see `SUPPORT_SETUP.md`.
 
 Since 2026-11-28 the personal page (`/@handle`) leads the product: the home
 page, the plans page and the app menu sell the page and what it earns, and
-campaigns are presented as the way to grow it. Landing pages are no longer
-sold; accounts that have one keep it, and the menu shows it only to them.
+campaigns are presented as the way to grow it. The standalone landing-page builder
+is retired for all accounts. Existing records are retained, not published.
 
 ## The idea in one paragraph
 
@@ -123,7 +123,7 @@ that relation is enforced on the `Link` model rather than per endpoint:
 ## Plans and limits
 
 Counters synced from Stripe product metadata are unchanged (`links`,
-`qr_codes`, `brand_pages`, `campaigns`). The new limits are keyed by plan
+`qr_codes`, `campaigns`). The new limits are keyed by plan
 **name** in `PlanEntitlements`, so no Stripe product needs editing:
 
 | Plan | AI runs / month | Pixels | API keys | Support fee |

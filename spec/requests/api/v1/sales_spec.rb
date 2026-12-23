@@ -90,7 +90,7 @@ RSpec.describe "Api::V1::Sales", type: :request do
       expect(body["me"]).to include("handle" => "maria", "role" => "sales")
     end
 
-    it "reports the pages that earn and who uses landing pages, with membership fees in the page fee" do
+    it "reports earning profiles and membership fees without the retired landing-page report" do
       support = create_paid_support(make_creator_ready(create(:user)), amount_cents: 1_000, paid_at: 2.days.ago)
       profile = make_members_creator(create(:user), handle: "lena")
       MembershipPayment.create!(membership: create_membership(profile), stripe_invoice_id: "in_cockpit",
@@ -102,7 +102,7 @@ RSpec.describe "Api::V1::Sales", type: :request do
 
       expect(body["earning_pages"]).to include("pages" => 2, "paid_cents" => 1_700, "fee_cents" => support.platform_fee_cents + 35)
       expect(body.dig("revenue", "support_fees_last_30_days_cents")).to eq(support.platform_fee_cents + 35)
-      expect(body["landing_pages"]).to include("accounts" => 1, "in_use" => 1, "customers" => [])
+      expect(body).not_to have_key("landing_pages")
       expect(body["notes"].join).to include("Some money paid to pages was in EUR")
     end
   end

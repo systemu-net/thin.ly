@@ -30,7 +30,7 @@ class ApplicationController < ActionController::Base
     current_user.plan.api_requests.create(logable: logable)
   end
 
-  LIMITED_RESOURCES = { "links" => "Link", "qr_codes" => "QrCode", "brand_pages" => "BrandPage" }.freeze
+  LIMITED_RESOURCES = { "links" => "Link", "qr_codes" => "QrCode" }.freeze
 
   # A plan limit, said plainly: what was used up, when it frees up, and the
   # plan that covers it (PlanFit). `upgrade: true` lets the app show the offer.

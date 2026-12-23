@@ -7,12 +7,11 @@ module PlanFit
   ALLOWANCES = {
     "links" => { "free" => 50, "creator" => 300, "influencer" => 1_000, "business" => 3_000 },
     "qr_codes" => { "free" => 50, "creator" => 300, "influencer" => 1_000, "business" => 3_000 },
-    "brand_pages" => { "free" => 1, "creator" => 3, "influencer" => 10, "business" => 30 },
     "campaigns" => { "free" => 3, "creator" => 10, "influencer" => 30, "business" => 100 }
   }.freeze
 
-  NOUNS = { "links" => "links", "qr_codes" => "QR codes", "brand_pages" => "pages", "campaigns" => "campaigns" }.freeze
-  MONTHLY = %w[links qr_codes brand_pages].freeze
+  NOUNS = { "links" => "links", "qr_codes" => "QR codes", "campaigns" => "campaigns" }.freeze
+  MONTHLY = %w[links qr_codes].freeze
 
   module_function
 

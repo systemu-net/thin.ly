@@ -33,34 +33,4 @@
 #
 class PageView < ApplicationRecord
   belongs_to :brand_page
-
-  validates :visited_at, presence: true
-  validates :brand_page, presence: true
-
-  # Scopes for analytics
-  scope :recent, -> { order(visited_at: :desc) }
-  scope :today, -> { where("visited_at >= ?", Time.current.beginning_of_day) }
-  scope :this_week, -> { where("visited_at >= ?", Time.current.beginning_of_week) }
-  scope :this_month, -> { where("visited_at >= ?", Time.current.beginning_of_month) }
-  scope :by_country, ->(country) { where(country: country) }
-  scope :by_device, ->(device_type) { where(device_type: device_type) }
-
-  # Class method to create from request data
-  def self.track_view(brand_page, request_data)
-    create(
-      brand_page: brand_page,
-      ip_address: request_data[:ip_address],
-      user_agent: request_data[:user_agent],
-      referrer: request_data[:referrer],
-      country: request_data[:country],
-      city: request_data[:city],
-      region: request_data[:region],
-      browser: request_data[:browser],
-      browser_version: request_data[:browser_version],
-      os: request_data[:os],
-      os_version: request_data[:os_version],
-      device_type: request_data[:device_type],
-      visited_at: request_data[:visited_at] || Time.current
-    )
-  end
 end

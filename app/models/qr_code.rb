@@ -25,7 +25,6 @@ class QrCode < ApplicationRecord
   belongs_to :user
   has_many :api_requests, as: :logable, dependent: :destroy
   has_many :resources, as: :linkable, dependent: :destroy
-  has_many :brand_pages, through: :resources, source: :page
   has_many :scans, -> { where(source: "qr") }, through: :link, source: :clicks
 
   validates :user_id, uniqueness: { scope: :link_id }

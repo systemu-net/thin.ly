@@ -27,7 +27,6 @@ class Plan < ApplicationRecord
   DEFAULT_PLAN = {
     links: 50,
     qr_codes: 50,
-    brand_pages: 1,
     campaigns: 3,
     name: "Free"
   }
@@ -40,20 +39,12 @@ class Plan < ApplicationRecord
     api_requests.where(logable_type: "QrCode").where("created_at >= ?", 30.days.ago).count
   end
 
-  def brand_pages_created_within_last_30_days
-    api_requests.where(logable_type: "BrandPage").where("created_at >= ?", 30.days.ago).count
-  end
-
   def links_limit_exceeded?
     links_created_within_last_30_days >= links
   end
 
   def qr_codes_limit_exceeded?
     qr_codes_created_within_last_30_days >= qr_codes
-  end
-
-  def brand_pages_limit_exceeded?
-    brand_pages_created_within_last_30_days >= brand_pages
   end
 
   # Only guided campaigns (a goal and a budget) count toward the plan. Link

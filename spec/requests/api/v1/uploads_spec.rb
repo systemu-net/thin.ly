@@ -1,9 +1,9 @@
 require "rails_helper"
 
-# The page builder's image upload (onetime src/apis/uploads.js): presign, then
+# The shop cover upload (onetime src/apis/uploads.js): presign, then
 # PUT the file to the address it gives. Outside production that address is a
 # stand-in on this app, and the image stays on this machine.
-RSpec.describe "Page builder image uploads", type: :request do
+RSpec.describe "Shop cover uploads", type: :request do
   include AuthHelpers
 
   let(:user) { create(:user) }
@@ -20,7 +20,7 @@ RSpec.describe "Page builder image uploads", type: :request do
     put url, params: image, headers: { "CONTENT_TYPE" => content_type }
   end
 
-  it "keeps the image on this machine: presign, upload, read back" do
+  it "keeps the image on this machine: presign and upload" do
     upload = presign
 
     expect(response).to have_http_status(:ok)
@@ -32,7 +32,6 @@ RSpec.describe "Page builder image uploads", type: :request do
 
     expect(response).to have_http_status(:ok)
     expect(UploadStorage.root.join(upload["key"]).binread).to eq(image)
-    expect(S3Uploads.read_base64(upload["key"])).to eq([ Base64.strict_encode64(image), "image/jpeg" ])
   end
 
   it "refuses a changed address, another kind of file and anything too big" do
@@ -81,31 +80,5 @@ RSpec.describe "Page builder image uploads", type: :request do
     s3_address = %r{\Ahttps://thinly-test\.s3[.a-z0-9-]*\.amazonaws\.com/uploads/ai_images/#{user.id}/}
     expect(upload["upload_url"]).to match(s3_address).and include("X-Amz-Signature")
     expect(upload["public_url"]).to match(s3_address)
-  end
-
-  describe "making a page from uploaded images" do
-    it "only shows the model images this person uploaded" do
-      own = "uploads/ai_images/#{user.id}/#{SecureRandom.uuid}.png"
-      someone_elses = "uploads/ai_images/#{user.id + 1}/#{SecureRandom.uuid}.png"
-      allow(PageGeneratorService).to receive(:new).and_return(instance_double(PageGeneratorService, call: { "title" => "Bakery" }))
-
-      post "/api/v1/brand_pages/generate", params: {
-        prompt: "A page for my bakery",
-        images: [
-          { key: own, url: "/#{own}" },
-          { key: someone_elses, url: "/#{someone_elses}" },
-          { key: "../../config/master.key", url: "/x" },
-          { key: "uploads/user/avatar/1/avatar.webp", url: "/y" }
-        ]
-      }, headers: auth_headers(user), as: :json
-
-      expect(response).to have_http_status(:ok)
-      expect(PageGeneratorService).to have_received(:new).with(hash_including(images: [ { "key" => own, "url" => "/#{own}" } ]))
-    end
-
-    it "never reads back a file that is not an uploaded image" do
-      expect { S3Uploads.read_base64("../../config/master.key") }.to raise_error(ArgumentError)
-      expect { S3Uploads.read_base64("uploads/user/avatar/1/avatar.webp") }.to raise_error(ArgumentError)
-    end
   end
 end

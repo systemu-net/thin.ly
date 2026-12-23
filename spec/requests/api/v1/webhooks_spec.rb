@@ -1169,7 +1169,7 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
           expect(plan.name).to        eq("Pro")
           expect(plan.links).to       eq(200)
           expect(plan.qr_codes).to    eq(100)
-          expect(plan.brand_pages).to eq(10)
+          expect(plan.brand_pages).to be_nil
         end
 
         it "does not send a duplicate email (checkout fulfillment handles it)" do
@@ -1364,7 +1364,7 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
         expect(plan.name).to        eq("Pro")
         expect(plan.links).to       eq(200)
         expect(plan.qr_codes).to    eq(100)
-        expect(plan.brand_pages).to eq(10)
+        expect(plan.brand_pages).to be_nil
       end
 
       it "sends a payment_successful email" do
@@ -1524,7 +1524,7 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
           expect(plan.name).to        eq("Pro")
           expect(plan.links).to       eq(200)
           expect(plan.qr_codes).to    eq(100)
-          expect(plan.brand_pages).to eq(10)
+          expect(plan.brand_pages).to be_nil
         end
 
         it "does not send any email" do
@@ -1693,7 +1693,6 @@ RSpec.describe "Api::V1::Webhooks", type: :request do
           expect(plan.name).to        eq(Plan::DEFAULT_PLAN[:name])
           expect(plan.links).to       eq(Plan::DEFAULT_PLAN[:links])
           expect(plan.qr_codes).to    eq(Plan::DEFAULT_PLAN[:qr_codes])
-          expect(plan.brand_pages).to eq(Plan::DEFAULT_PLAN[:brand_pages])
         end
 
         it "sends a subscription_canceled email to the user" do

@@ -24,13 +24,14 @@ RSpec.describe "CurrentUsers", type: :request do
       expect(response.parsed_body.dig("user", "plan", "features")).to include({ "name" => "ai_runs", "limit" => 30, "used" => 2 })
     end
 
-    it "tells the app whether the account has a landing page, so the menu can leave them out" do
-      get "/api/v1/current_user", headers: headers
-      expect(response.parsed_body.dig("user", "has_landing_pages")).to be(false)
-
+    it "offers the profile but no builder or page allowance, even for a legacy account" do
       create(:brand_page, user: user)
       get "/api/v1/current_user", headers: headers
-      expect(response.parsed_body.dig("user", "has_landing_pages")).to be(true)
+
+      account = response.parsed_body.fetch("user")
+      expect(account.fetch("handle")).to eq(user.profile.handle)
+      expect(account).not_to have_key("has_landing_pages")
+      expect(account.dig("plan", "features").pluck("name")).not_to include("brand_pages")
     end
 
     it "counts guided campaigns toward the plan, not link groups" do

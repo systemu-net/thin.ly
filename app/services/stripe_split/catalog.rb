@@ -5,7 +5,7 @@ module StripeSplit
   # cancel-offer coupon and a billing-portal configuration.
   #
   # Products keep the metadata that sets plan limits (name, links, qr_codes,
-  # brand_pages, campaigns: Api::V1::WebhooksController#sync_subscription).
+  # campaigns: Api::V1::WebhooksController#sync_subscription).
   # Prices keep their amounts, intervals and lookup keys. Every price is copied,
   # archived ones too, because customers on an older price keep paying it after
   # the move (today's yearly customers on $90/$290/$990, for instance). Each copy

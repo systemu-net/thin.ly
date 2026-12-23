@@ -1,6 +1,5 @@
-# Thin wrapper around aws-sdk-s3 for presigned direct-to-S3 uploads and reading
-# objects back (e.g. to hand them to Claude vision). Reuses the same bucket and
-# credentials as the existing CarrierWave/fog-aws setup.
+# Presigned image uploads for shop covers, using the same bucket and
+# credentials as CarrierWave.
 #
 # In development and test (UploadStorage.local?) the same calls keep the image
 # on this machine instead: the upload address is a signed stand-in for S3's
@@ -8,7 +7,7 @@
 module S3Uploads
   module_function
 
-  # content-type => extension for the image kinds we accept (and Claude supports)
+  # content-type => extension for the image kinds we accept
   ALLOWED_TYPES = {
     "image/jpeg" => "jpg",
     "image/png" => "png",
@@ -81,20 +80,6 @@ module S3Uploads
       public_url: obj.public_url.to_s,
       content_type: content_type
     }
-  end
-
-  # Reads an object back and returns [base64_data, media_type].
-  def read_base64(key)
-    raise ArgumentError, "Not an uploaded image" unless KEY_FORMAT.match?(key.to_s)
-    return [ Base64.strict_encode64(local_path(key).binread), media_type_for(key) ] if local?
-
-    resp = client.get_object(bucket: bucket, key: key)
-    media_type = resp.content_type.presence || media_type_for(key)
-    [ Base64.strict_encode64(resp.body.read), media_type ]
-  end
-
-  def media_type_for(key)
-    ALLOWED_TYPES.key(File.extname(key).delete(".").downcase) || "image/jpeg"
   end
 
   # ---- On this machine (development and test) ----

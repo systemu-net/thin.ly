@@ -1,13 +1,12 @@
 # thin.ly Development Guide for AI Agents
 
 ## Project Overview
-**thin.ly** is a Rails 7.2 API-only URL shortener with QR code generation, link-in-bio pages, and analytics. Core features: Devise JWT auth, Sidekiq background jobs, Stripe subscriptions, GitHub Pages publishing.
+**thin.ly** is a Rails 7.2 API-only URL shortener with QR code generation, creator profiles, and analytics. Core features: Devise JWT auth, Sidekiq background jobs, Stripe subscriptions.
 
 ## Architecture & Key Patterns
 
 ### Unique Identifier System (Sqids)
-- Links and BrandPages use **Sqids** (not UUIDs) for short, collision-resistant lookup codes
-- Two separate services: `SqidsService` (links) and `PagesSqidsService` (brand pages)
+- Links use **Sqids** (not UUIDs) for short, collision-resistant lookup codes
 - Pattern: Models call `update_lookup_code` after creation to encode `[user_id, record_id]`
 - Access via singleton: `SqidsService.instance.generate(link_id, user_id)` → 7-char code
 - See [app/models/link.rb](app/models/link.rb#L89) and [app/services/sqids_service.rb](app/services/sqids_service.rb)
@@ -16,13 +15,12 @@
 Critical jobs run async to avoid blocking requests:
 - **ClickJob**: Logs click analytics with CloudFront headers (geolocation, device detection)
 - **QrCodeGeneratorJob**: Auto-generates QR codes on link creation
-- **PublishJob/UnpublishJob**: Publishes BrandPages to GitHub Pages via Octokit
 - **LinkScannerJob**: Scans URLs with Google Safe Browsing API
 
 Test configuration: Sidekiq uses inline mode (`Sidekiq::Testing.inline!` in [spec/rails_helper.rb](spec/rails_helper.rb#L48))
 
 ### API Rate Limiting (Plan-based)
-- Uses `Plan` model with counter columns (links, qr_codes, brand_pages)
+- Uses `Plan` model with counter columns (links, qr_codes, campaigns)
 - Check before expensive operations: `check_api_limit` in [app/controllers/application_controller.rb](app/controllers/application_controller.rb#L11)
 - Tracks via `ApiRequest` polymorphic association: `api_requests.create(logable: @link)`
 - Limits reset based on 30-day rolling window (e.g., `links_created_within_last_30_days`)
@@ -32,12 +30,9 @@ Test configuration: Sidekiq uses inline mode (`Sidekiq::Testing.inline!` in [spe
 - Use for performance in sorting: `scope :by_clicks_desc, -> { order(clicks_count: :desc) }`
 - No manual counter updates needed; Rails handles them atomically
 
-### BrandPage Publishing (GitHub Pages)
-- **Draft/Published pattern**: BrandPages have `published_version_id` pointing to published copy
-- `publish!` creates/updates published version, then enqueues `PublishJob`
-- `GithubPagesPublisher` service renders Rails templates to static HTML and pushes to GitHub
-- Published URL: `https://#{page_subdomain}.#{ENV['GITHUB_PAGES_DOMAIN']}`
-- See [app/models/brand_page.rb](app/models/brand_page.rb#L68-L95) and [app/services/github_pages_publisher.rb](app/services/github_pages_publisher.rb)
+### Creator profiles
+- `/@handle` serves the creator profile. The owner edits that same profile.
+- The standalone builder is retired. Its records are retained for historical data and account deletion only.
 
 ## Developer Workflows
 
@@ -91,8 +86,6 @@ Define in `config/application.yml` (gitignored):
 - `DATABASE_URL`: PostgreSQL connection string (production)
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_BUCKET`: CarrierWave S3 uploads
 - `STRIPE_SECRET_KEY`: Stripe API key for subscriptions
-- `GITHUB_TOKEN`: Personal access token for GitHub Pages publishing
-- `GITHUB_PAGES_DOMAIN`: Domain for published pages (e.g., `thin.ly`)
 - `OPENAI_ACCESS_TOKEN`: Optional, for AI features
 
 ### Database: PostgreSQL
@@ -131,7 +124,7 @@ Define in `config/application.yml` (gitignored):
 
 ### Routing Patterns
 - Short URL resolution: `GET /:lookup_code` → `LinksController#lookup_code` (7-char constraint)
-- Nested resources: `brand_pages/:lookup_code/resources` for managing page links/QR codes
+- Profile: `GET /api/v1/profiles/:handle` for visitors; `GET` and `PATCH /api/v1/profile` for the owner
 - SPA catch-all: `match "*ui", to: "static#ui"` (HTML requests not under /api/)
 
 ## Anti-Patterns to Avoid

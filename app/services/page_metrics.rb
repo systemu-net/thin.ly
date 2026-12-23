@@ -6,8 +6,6 @@
 #             creators get from making a page to being paid; and the actual
 #             figures next to the assumptions behind the "1% of the category"
 #             math
-#   landing — who uses landing pages now, so a change to how they are sold
-#             rests on who would notice
 #
 # A page earns when it took a support or a membership payment in the window.
 # Fully refunded supports and payments don't count; a partly refunded one
@@ -16,7 +14,6 @@
 # happened.
 class PageMetrics
   WINDOW = 30.days
-  CUSTOMER_ROWS = 10
   # About 1% of the 2M+ creators Buy Me a Coffee says it has.
   # EARNING_PAGES_GOAL overrides it.
   DEFAULT_GOAL = 20_000
@@ -26,7 +23,6 @@ class PageMetrics
   KEPT = Arel.sql("membership_payments.amount_cents - membership_payments.refunded_cents")
 
   def self.earning(now: Time.current) = new(now: now).earning
-  def self.landing(now: Time.current, limit: CUSTOMER_ROWS) = new(now: now).landing(limit: limit)
 
   def initialize(now:)
     @now = now
@@ -55,23 +51,6 @@ class PageMetrics
       assumed: ASSUMED,
       currencies: (supports.distinct.pluck(:currency) + payments.distinct.pluck("membership_payments.currency")).compact.uniq.sort,
       funnel: funnel(pages)
-    }
-  end
-
-  def landing(limit:)
-    drafts = BrandPage.drafts
-    in_use = landing_users_in_use
-    {
-      days: WINDOW.in_days.to_i,
-      accounts: drafts.distinct.count(:user_id),
-      pages: drafts.count,
-      live: BrandPage.published.count,
-      made: drafts.where(created_at: @window).count,
-      views: PageView.where(visited_at: @window).count,
-      in_use: in_use.size,
-      paying: money_line(Subscription.paying.where(user_id: drafts.select(:user_id))),
-      paying_in_use: money_line(Subscription.paying.where(user_id: in_use)),
-      customers: customer_rows(Subscription.paying.where(user_id: in_use), limit)
     }
   end
 
@@ -118,52 +97,5 @@ class PageMetrics
       ever_paid: profile_ids_paid_in.size,
       earning: earning
     }
-  end
-
-  # Accounts that used a landing page in the window: edited one, or a live one
-  # got views. Views belong to a page's published copy (BrandPage#publish!).
-  def landing_users_in_use
-    edited = BrandPage.where(updated_at: @window).distinct.pluck(:user_id)
-    viewed = BrandPage.published.where(id: PageView.where(visited_at: @window).select(:brand_page_id)).distinct.pluck(:user_id)
-    (edited + viewed).uniq
-  end
-
-  def money_line(scope)
-    { customers: scope.distinct.count(:user_id), mrr_cents: scope.sum(:mrr_cents).to_i }
-  end
-
-  # The paying customers who use landing pages, most revenue first: the people
-  # to talk to before landing pages change.
-  def customer_rows(scope, limit)
-    mrr = scope.group(:user_id).order(Arel.sql("SUM(subscriptions.mrr_cents) DESC"), :user_id).limit(limit).sum(:mrr_cents)
-    return [] if mrr.empty?
-
-    ids = mrr.keys
-    users = User.includes(:profile).where(id: ids).index_by(&:id)
-    subscriptions = Subscription.paying.includes(:plans).where(user_id: ids).order(mrr_cents: :desc).group_by(&:user_id)
-    pages = BrandPage.drafts.where(user_id: ids).group(:user_id).count
-    live = BrandPage.published.where(user_id: ids).group(:user_id).count
-    views = PageView.joins(:brand_page).where(visited_at: @window, brand_pages: { user_id: ids }).group("brand_pages.user_id").count
-    edited = BrandPage.where(user_id: ids).group(:user_id).maximum(:updated_at)
-    earning = earning_user_ids.to_set
-
-    mrr.map do |user_id, cents|
-      user = users.fetch(user_id)
-      subscription = subscriptions.fetch(user_id).first
-      {
-        user_id: user_id,
-        email: user.email,
-        name: user.profile&.display_name.presence || user.email.to_s.split("@").first,
-        handle: user.profile&.handle,
-        plan: subscription.plan&.name.to_s.downcase.presence || "paid",
-        interval: subscription.interval,
-        mrr_cents: cents.to_i,
-        pages: pages[user_id].to_i,
-        live: live[user_id].to_i,
-        views: views[user_id].to_i,
-        last_edited_at: edited[user_id]&.iso8601,
-        earning_page: earning.include?(user_id)
-      }
-    end
   end
 end

@@ -1,4 +1,4 @@
-# Avatar Integration Example for Brand Pages
+# Profile Avatar Integration Examples
 
 ## Frontend Integration Example
 
@@ -55,50 +55,7 @@ console.log('User plan:', user.plan.name);
 console.log('User role:', user.role);
 ```
 
-### 3. Auto-populate Brand Page with User Avatar
-
-```javascript
-async function createBrandPageWithUserAvatar() {
-  // Get current user
-  const user = await getCurrentUser();
-
-  // Create brand page with user's avatar as profileImage
-  const brandPageData = {
-    brand_page: {
-      title: "My Personal Page",
-      description: "Welcome to my page",
-      content: {
-        button: "rounded",
-        social: {
-          linkedin: "https://www.linkedin.com/in/...",
-          fb: "https://www.facebook.com/..."
-        },
-        textColor: "#ffffff",
-        fontFamily: "rubik",
-        buttonColor: "#ffffff",
-        gradientEnd: "#0000ff",
-        profileImage: user.avatar_url, // ← Auto-use user's avatar
-        gradientStart: "#ff00ff",
-        backgroundType: "gradient",
-        gradientDirection: "to bottom left"
-      }
-    }
-  };
-
-  const response = await fetch('/api/v1/brand_pages', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${authToken}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(brandPageData)
-  });
-
-  return await response.json();
-}
-```
-
-### 4. React Component Example
+### 3. React Component Example
 
 ```jsx
 import React, { useState, useEffect } from 'react';
@@ -204,7 +161,7 @@ function UserProfile({ authToken }) {
 export default UserProfile;
 ```
 
-### 5. Complete ReactJS Hook for Current User with Avatar
+### 4. Complete ReactJS Hook for Current User with Avatar
 
 ```jsx
 import { useState, useEffect } from 'react';
@@ -295,75 +252,6 @@ function MyComponent() {
 }
 ```
 
-### 6. Brand Page Editor - Auto-suggest User Avatar
-
-```jsx
-function BrandPageEditor({ authToken, brandPage, onUpdate }) {
-  const [user, setUser] = useState(null);
-
-  useEffect(() => {
-    // Fetch user on mount
-    fetch('http://localhost:3000/api/v1/current_user', {
-      headers: { 'Authorization': `Bearer ${authToken}` }
-    })
-      .then(res => res.json())
-      .then(data => setUser(data.user)); // Extract user from nested response
-  }, []);
-
-  function useMyAvatar() {
-    if (!user?.avatar_url) {
-      alert('Please upload an avatar first');
-      return;
-    }
-
-    // Update brand page with user's avatar
-    onUpdate({
-      ...brandPage,
-      content: {
-        ...brandPage.content,
-        profileImage: user.avatar_url
-      }
-    });
-  }
-
-  return (
-    <div className="brand-page-editor">
-      <div className="profile-image-section">
-        <label>Profile Image URL</label>
-        <input 
-          type="text"
-          value={brandPage.content.profileImage || ''}
-          onChange={(e) => onUpdate({
-            ...brandPage,
-            content: {
-              ...brandPage.content,
-              profileImage: e.target.value
-            }
-          })}
-        />
-        
-        {user?.avatar_url && (
-          <button onClick={useMyAvatar} className="use-avatar-btn">
-            Use My Avatar
-          </button>
-        )}
-      </div>
-      
-      {/* Preview */}
-      {brandPage.content.profileImage && (
-        <div className="preview">
-          <img 
-            src={brandPage.content.profileImage} 
-            alt="Profile preview"
-            className="preview-image"
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-```
-
 ## Backend Integration (Rails Controllers)
 
 ### Using Avatar in API Responses
@@ -379,27 +267,6 @@ def show_with_avatar
     avatar_url: user.avatar.url, # Returns S3 URL or nil
     # ... other user fields
   }
-end
-```
-
-### Automatically Use User Avatar in New Brand Pages
-
-```ruby
-# In BrandPagesController
-def create
-  @brand_page = current_user.brand_pages.new(brand_page_params)
-  
-  # Auto-populate profileImage with user's avatar if not provided
-  if @brand_page.content['profileImage'].blank? && current_user.avatar.present?
-    @brand_page.content['profileImage'] = current_user.avatar.url
-  end
-  
-  if @brand_page.save
-    render :show, status: :created
-  else
-    render json: { errors: @brand_page.errors.full_messages }, 
-           status: :unprocessable_entity
-  end
 end
 ```
 
@@ -429,7 +296,7 @@ curl -X GET "http://localhost:3000/api/v1/current_user" \
 #       "features": [
 #         {"name": "links", "limit": 50, "used": 0},
 #         {"name": "qr_codes", "limit": 5, "used": 0},
-#         {"name": "brand_pages", "limit": 1, "used": 0}
+#         {"name": "campaigns", "limit": 3, "used": 0}
 #       ]
 #     },
 #     "created_at": "2025-11-30T18:24:10.013Z",
@@ -437,24 +304,6 @@ curl -X GET "http://localhost:3000/api/v1/current_user" \
 #     "jti": "96277588-df7d-4e9e-90cd-37428f15513d"
 #   }
 # }
-```
-
-### Create Brand Page with Avatar
-```bash
-curl -X POST "http://localhost:3000/api/v1/brand_pages" \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "brand_page": {
-      "title": "My Page",
-      "content": {
-        "profileImage": "https://your-bucket.s3.amazonaws.com/uploads/user/avatar/1/avatar_xyz.jpg",
-        "button": "rounded",
-        "textColor": "#fff",
-        "fontFamily": "rubik"
-      }
-    }
-  }'
 ```
 
 ## Security Notes

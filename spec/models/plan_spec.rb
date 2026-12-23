@@ -43,7 +43,6 @@ RSpec.describe Plan, type: :model do
       expect(Plan::DEFAULT_PLAN).to eq({
         links: 50,
         qr_codes: 50,
-        brand_pages: 1,
         campaigns: 3,
         name: "Free"
       })
@@ -55,7 +54,7 @@ RSpec.describe Plan, type: :model do
       expect(plan.name).to eq('Free')
       expect(plan.links).to eq(50)
       expect(plan.qr_codes).to eq(50)
-      expect(plan.brand_pages).to eq(1)
+      expect(plan.brand_pages).to be_nil
     end
   end
 
@@ -97,15 +96,6 @@ RSpec.describe Plan, type: :model do
     end
   end
 
-  describe '#brand_pages_created_within_last_30_days' do
-    it 'counts BrandPage api_requests within the last 30 days' do
-      brand_page = create(:brand_page, user: user)
-      ApiRequest.create!(plan: plan, logable: brand_page)
-
-      expect(plan.brand_pages_created_within_last_30_days).to eq(1)
-    end
-  end
-
   describe '#links_limit_exceeded?' do
     it 'returns false when under the limit' do
       expect(plan.links_limit_exceeded?).to be false
@@ -131,19 +121,6 @@ RSpec.describe Plan, type: :model do
       plan.qr_codes.times { ApiRequest.create!(plan: plan, logable: qr_code) }
 
       expect(plan.qr_codes_limit_exceeded?).to be true
-    end
-  end
-
-  describe '#brand_pages_limit_exceeded?' do
-    it 'returns false when under the limit' do
-      expect(plan.brand_pages_limit_exceeded?).to be false
-    end
-
-    it 'returns true when limit is reached' do
-      brand_page = create(:brand_page, user: user)
-      plan.brand_pages.times { ApiRequest.create!(plan: plan, logable: brand_page) }
-
-      expect(plan.brand_pages_limit_exceeded?).to be true
     end
   end
 
