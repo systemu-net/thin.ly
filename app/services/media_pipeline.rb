@@ -106,7 +106,7 @@ class MediaPipeline
       asset.with_lock do
         raise ChildSafety::Unavailable, "Photo processing paused" unless asset.processing_allowed?
 
-        if asset.hybrid?
+        if asset.screened_pilot?
           trusted = asset.trusted_for_release?
           decision = :hold unless trusted
           audit["auto_approved"] = decision == :ok

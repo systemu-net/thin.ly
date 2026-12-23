@@ -23,7 +23,9 @@ class ReportMailer < ApplicationMailer
   def safety_alert(kind, id)
     recipient = ChildSafety.contact
     if recipient.blank?
-      raise ChildSafety::Unavailable, "Safety paging contact unavailable" if kind == "media case"
+      if kind == "media case" || ChildSafety.founder_pilot?
+        raise ChildSafety::Unavailable, "Safety paging contact unavailable"
+      end
 
       # Before onboarding, keep the existing emergency notification, ID only.
       recipient = User.where(role: "admin").pluck(:email)

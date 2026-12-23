@@ -19,8 +19,9 @@ to approve, not evidence of compliance. No automatic report is filed.
    published contact, notice/counter-notice process and repeat-infringer
    procedure. These are external launch requirements, not settings.
 3. Choose exactly one mode. For the [manual pilot](#phase-1-manual-pilot),
-   no Hive account is required. For the [hybrid pilot](#phase-2-hybrid-pilot)
-   or global intake, obtain approval and an Enterprise **Combined** project for
+   no Hive account is required. For the [founder pilot](#founder-pilot),
+   [hybrid pilot](#phase-2-hybrid-pilot) or global intake, obtain approval
+   and an Enterprise **Combined** project for
    [Hive with Thorn](https://docs.thehive.ai/docs/csam-detection-combined-api)
    or implement and independently validate another approved provider.
    This adapter is **not** a direct PhotoDNA or Safer integration. Confirm
@@ -62,10 +63,11 @@ Configure the web and worker consistently. Never paste keys into chat.
 | Setting | Requirement |
 | --- | --- |
 | MEDIA_BUCKET / MEDIA_REGION / MEDIA_MODERATION | Dedicated normal bucket / us-east-1 / rekognition. Never off. |
-| CHILD_SAFETY_PROVIDER | `manual_review` or `hybrid` (invitation only), or `hive_combined` (global); no automatic fallback |
-| HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required for `hybrid` and `hive_combined`. Exact approved Combined project and its secret |
-| CHILD_SAFETY_EMAIL | Single monitored pager address; test acknowledgment and escalation |
-| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of at least two trained current admins. Restricts pilot reviews and child reports, not vault access. |
+| CHILD_SAFETY_PROVIDER | `founder` (one uploader), `manual_review` or `hybrid` (invitation only), or `hive_combined` (global); no automatic fallback |
+| HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required for `founder`, `hybrid` and `hive_combined`. Exact approved Combined project and its secret |
+| CHILD_SAFETY_EMAIL | Single monitored pager address. Only `founder` can default to the designated admin's verified account email. Test acknowledgment and escalation. |
+| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of trained current admins. At least two except in `founder`, which requires the founder's ID and permits additional reviewers. Restricts pilot reviews and child reports, not vault access. |
+| CHILD_SAFETY_FOUNDER_ID | Only for `founder`: the one permitted uploader's numeric user ID, never a handle, email or list. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
 | CHILD_SAFETY_RUNBOOK_APPROVED | true only after documented organizational approval and drills |
 | MEDIA_UPLOADS_ENABLED | true only at explicit launch. Covers, upload targets, completion, URL/MCP imports and queued processing share this global gate. |
@@ -143,7 +145,57 @@ not a clearance or a report. Complete the safeguards above except Hive enrollmen
    Revocation or a global pause stops new pilot processing and approvals,
    not rejection, escalation, or incident recovery. It is not a takedown of
    existing approved media. Reconcile outstanding jobs and pilot holds
-   before changing modes. **Do not use the global `hive_combined` mode for either pilot.**
+   before changing modes. **Do not use the global `hive_combined` mode for any pilot.**
+
+## Founder pilot
+
+Only the designated admin can upload post photos and covers. This changes
+the number of application admins required, **not** the automated checks,
+protected storage, reporting readiness, external backup coverage or drills.
+Do not activate before Hive enrollment. Keep intake off during setup.
+
+1. Verify the intended account in the production Rails console. Replace
+   `examplecreator` with the current handle; use the **user ID**, not the
+   profile ID. Never select the first admin by database order.
+
+   ```ruby
+   user = Profile.find_by_handle("examplecreator").user; nil
+   puts [user.id, user.admin?, user.email_verified?].inspect
+   ```
+
+2. On web and workers, in addition to the safety settings above, configure:
+
+   ```dotenv
+   MEDIA_UPLOADS_ENABLED=false
+   CHILD_SAFETY_PROVIDER=founder
+   CHILD_SAFETY_FOUNDER_ID=<user-id>
+   CHILD_SAFETY_ADMIN_IDS=<same-user-id>
+   ```
+
+   Leave `CHILD_SAFETY_EMAIL` unset to use the founder's verified account
+   inbox for case and child-safety report references. Secure it with MFA
+   and monitor it. Changing the email disables this fallback until verified
+   again. An explicit monitored pager takes precedence. No media is emailed.
+3. With posts enabled, grant both profile permissions and run preflight:
+
+   ```sh
+   bin/rails "thinly:creator_pages:enable[examplecreator,photo_uploads]"
+   bin/rails "thinly:creator_pages:enable[examplecreator,photo_auto_approval]"
+   bin/rails runner deploy/creator-media/check_safety.rb examplecreator
+   ```
+
+   Confirm the selected policy is automatic only after both checks pass.
+   Follow the hybrid testing and activation procedure below. Global intake
+   must remain disabled. Only the selected creator's intake changes on launch.
+4. An ordinary flag from either provider stays private. The founder cannot
+   preview or decide their own review. With zero independent reviewers,
+   monitor the pending count in preflight and pause intake if holds cannot
+   be resolved within the retention window. To enable review, append a
+   different trained administrator's ID to `CHILD_SAFETY_ADMIN_IDS` on all
+   nodes. Leave `CHILD_SAFETY_FOUNDER_ID` unchanged. Use **Team > Reports >
+   Photo review** as that reviewer. Adding a reviewer does not grant upload
+   access or release any hold. Restricted signals go directly to the
+   incident procedure and cannot be approved here.
 
 ## Phase 2: hybrid pilot
 

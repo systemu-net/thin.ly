@@ -89,6 +89,83 @@ RSpec.describe ChildSafety do
       expect(creator.profile.feature?(:photo_auto_approval)).to be(false)
     end
 
+    context "with a founder pilot" do
+      before do
+        make_poster(primary).enable_feature!(:photo_uploads)
+        primary.profile.enable_feature!(:photo_auto_approval)
+        primary.verify_email!
+        ENV.update("CHILD_SAFETY_PROVIDER" => "founder", "MEDIA_REGION" => "us-east-1",
+                   "CHILD_SAFETY_FOUNDER_ID" => primary.id.to_s, "CHILD_SAFETY_ADMIN_IDS" => primary.id.to_s)
+        ENV.delete("CHILD_SAFETY_EMAIL")
+      end
+
+      it "allows one named administrator only in founder mode and still requires both checks and the vault" do
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(true)
+        expect(MediaStorage.photo_uploads_enabled?).to be(false)
+        %w[CHILD_SAFETY_ADMIN_IDS CHILD_SAFETY_FOUNDER_ID HIVE_CSA_PROJECT_ID HIVE_CSA_API_KEY
+           MEDIA_REGION CHILD_SAFETY_BUCKET CHILD_SAFETY_KMS_KEY_ARN CHILD_SAFETY_RUNBOOK_APPROVED
+           MEDIA_UPLOADS_ENABLED].each do |key|
+          value = ENV.delete(key)
+          expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false), "missing #{key}"
+          ENV[key] = value
+        end
+        ENV["MEDIA_MODERATION"] = "off"
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
+        ENV.update("MEDIA_MODERATION" => "rekognition", "CHILD_SAFETY_EMAIL" => primary.email)
+        %w[manual_review hybrid hive_combined].each do |mode|
+          ENV["CHILD_SAFETY_PROVIDER"] = mode
+          expect(described_class.blockers).to contain_exactly("CHILD_SAFETY_ADMIN_IDS")
+        end
+      end
+
+      it "rejects ambiguous or unlisted founder IDs and rechecks admin status even with a configured pager" do
+        ENV["CHILD_SAFETY_EMAIL"] = "pager@example.org"
+        [ "", "0", "#{primary.id}x", "#{primary.id},#{backup.id}", backup.id.to_s ].each do |value|
+          ENV["CHILD_SAFETY_FOUNDER_ID"] = value
+          expect(described_class.blockers).to include("CHILD_SAFETY_FOUNDER_ID")
+          expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
+        end
+        ENV["CHILD_SAFETY_FOUNDER_ID"] = primary.id.to_s
+        primary.update!(role: "member")
+        expect(described_class.blockers).to include("CHILD_SAFETY_ADMIN_IDS")
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
+      end
+
+      it "sends reference-only alerts to the verified founder, never a reviewer or an unverified replacement" do
+        ENV["CHILD_SAFETY_ADMIN_IDS"] = "#{backup.id},#{primary.id}"
+        expect(ReportMailer.with(case_id: 7).media_alert.to).to eq([ primary.email ])
+        report = Report.create!(subject: primary.profile, reason: "child_safety", details: "Private text")
+        mail = ActionMailer::Base.deliveries.last
+        expect(mail.to).to eq([ primary.email ])
+        expect(mail.body.to_s).not_to include("Private text")
+
+        primary.update!(email: "changed@example.org")
+        expect(described_class.blockers).to include("CHILD_SAFETY_EMAIL")
+        expect { ReportMailer.with(report_id: report.id).urgent.message }.to raise_error(ChildSafety::Unavailable)
+        expect { ReportMailer.with(case_id: 7).media_alert.message }.to raise_error(ChildSafety::Unavailable)
+        ENV["CHILD_SAFETY_EMAIL"] = "pager@example.org"
+        expect(ReportMailer.with(case_id: 7).media_alert.to).to eq([ "pager@example.org" ])
+      end
+
+      it "checks the designated account with intake off and does not print the address" do
+        ENV["MEDIA_UPLOADS_ENABLED"] = "false"
+        stub_const("ARGV", [])
+        allow(MediaModeration).to receive(:current).and_return(MediaModeration::Rekognition.new)
+        recovery = double(enabled?: true, klass: "MediaSafetyRecoveryJob", cron: "*/2 * * * *")
+        allow(Sidekiq::Cron::Job).to receive(:find).with("media_safety_recovery").and_return(recovery)
+        preflight = Rails.root.join("deploy/creator-media/check_safety.rb")
+        expect { load preflight }.to output(satisfy { |text|
+          text.include?("Independent reviewers: 0") && text.include?("Selected creator intake: disabled") &&
+            text.include?("auto-approve after both checks pass") && !text.include?(primary.email)
+        }).to_stdout
+
+        ARGV << backup.profile.handle
+        expect { load preflight }.to raise_error(SystemExit, /eligible pilot creator/)
+          .and output(/Selected creator intake: disabled/).to_stdout
+          .and output(/NOT READY/).to_stderr
+      end
+    end
+
     it "ignores a global pilot flag and requires an approved creator with posts enabled" do
       creator = create(:user)
       ENV.update("CHILD_SAFETY_PROVIDER" => "manual_review", "MEDIA_REGION" => "us-east-1",
