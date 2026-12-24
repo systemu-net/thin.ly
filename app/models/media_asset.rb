@@ -120,6 +120,8 @@ class MediaAsset < ApplicationRecord
   # A queued pilot upload must never graduate to automatic approval on a
   # worker running a different configuration.
   def processing_allowed?
+    return false if ChildSafety.creator_launch? && moderation["launch_reviewer_id"] != ChildSafety.launch_reviewer_id
+
     moderation["review_mode"] == ChildSafety.pilot_mode && MediaStorage.photo_uploads_enabled?(user)
   end
 
@@ -182,6 +184,14 @@ class MediaAsset < ApplicationRecord
     return none unless reviewer.admin?
 
     queue = where(status: "held").where.not(user_id: reviewer.id)
+    if ChildSafety.creator_launch?
+      return none unless ChildSafety.launch_reviewer?(reviewer)
+
+      return queue.where("moderation @> ?", { review_mode: "creator_launch", launch_reviewer_id: reviewer.id }.to_json)
+    end
+
+    # A provider switch must not delegate the launch queue to new responders.
+    queue = queue.where("moderation->>'review_mode' IS DISTINCT FROM 'creator_launch'")
     return queue if ChildSafety.responder_ids.include?(reviewer.id)
 
     queue.where("moderation->>'review_mode' IS NULL")
@@ -269,6 +279,7 @@ class MediaAsset < ApplicationRecord
 
   def record_pilot_policy
     moderation["review_mode"] = ChildSafety.pilot_mode
+    moderation["launch_reviewer_id"] = ChildSafety.launch_reviewer_id if ChildSafety.creator_launch?
     # Trust granted later must not promote an earlier upload.
     moderation["auto_eligible"] = MediaStorage.auto_eligible?(user) if auto_pilot?
   end

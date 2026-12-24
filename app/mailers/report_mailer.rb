@@ -6,6 +6,8 @@ class ReportMailer < ApplicationMailer
     @report = Report.find(params[:report_id])
     return safety_alert("report", @report.id, @report.subject_user_id) if @report.reason == "child_safety"
     raise ChildSafety::Unavailable, "Unknown report subject" unless @report.subject_user_id
+    return launch_alert if ChildSafety.creator_launch?
+    return unless @report.urgent?
 
     @subject_label = ReportsPresenter.subject_label(@report)
     @origin = SalesMessages.app_origin
@@ -21,6 +23,18 @@ class ReportMailer < ApplicationMailer
   end
 
   private
+
+  def launch_alert
+    conflict = ChildSafety.launch_conflict?(@report.subject_user_id)
+    return unless conflict || @report.urgent?
+
+    recipient = ChildSafety.contact_for(@report.subject_user_id)
+    raise ChildSafety::Unavailable, "Safety paging contact unavailable" if recipient.blank?
+
+    channel = conflict ? "independent escalation process" : "restricted report queue"
+    mail to: recipient, reply_to: recipient, subject: "[Review required] report ##{@report.id}",
+      content_type: "text/plain", body: "Triage report ##{@report.id} now through the #{channel}."
+  end
 
   def safety_alert(kind, id, subject_id)
     recipient = ChildSafety.contact_for(subject_id)

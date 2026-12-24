@@ -80,7 +80,7 @@ class MediaPipeline
 
         audit = { "labels" => labels, "by" => moderation.class.name&.demodulize, "at" => Time.current.iso8601 }.compact
         if asset.pilot?
-          audit.merge!(asset.moderation.slice("review_mode", "auto_eligible"))
+          audit.merge!(asset.moderation.slice("review_mode", "auto_eligible", "launch_reviewer_id"))
           audit.merge!("rekognition_decision" => decision.to_s, "child_safety_decision" => safety.to_s)
         end
         decision = :hold if safety == :hold || asset.manual_review?

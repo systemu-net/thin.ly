@@ -133,6 +133,35 @@ RSpec.describe "Reports and blocks", type: :request do
       expect(sensitive.last.reload.resolved_by).to eq(admin)
     end
 
+    it "routes even nonurgent reports about the Creator Launch Mode reviewer outside their queue, by ID only" do
+      admin.verify_email!
+      other = create(:user, role: "admin")
+      allow(Rails.env).to receive(:production?).and_return(true)
+      stub_const("ENV", ENV.to_h.merge("CHILD_SAFETY_PROVIDER" => "creator_launch", "CHILD_SAFETY_FOUNDER_ID" => admin.id.to_s,
+        "CHILD_SAFETY_ADMIN_IDS" => admin.id.to_s, "CHILD_SAFETY_EMAIL" => admin.email,
+        "CHILD_SAFETY_ESCALATION_EMAIL" => "independent@example.org"))
+      %w[child_safety violence spam].each do |reason|
+        entry = Report.create!(subject: admin.profile, reporter: creator, reason: reason, details: "Private details")
+        mail = ActionMailer::Base.deliveries.last
+        expect(mail.to).to eq([ "independent@example.org" ])
+        expect(mail.reply_to).to eq(mail.to)
+        expect(mail.body.to_s).to include("report ##{entry.id}")
+        [ creator.email, "Private details", admin.email ].each { |secret| expect(mail.encoded).not_to include(secret) }
+        patch "/api/v1/admin/reports/#{entry.id}", params: { status: "dismissed" }, headers: auth_headers(admin), as: :json
+        expect(response).to have_http_status(:not_found)
+        expect(entry.reload.status).to eq("open")
+      end
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body["open"]).to eq(1)
+      expect(response.parsed_body["reports"].sole["id"]).to eq(report.id)
+      get "/api/v1/admin/reports", headers: auth_headers(other)
+      expect(response).to have_http_status(:not_found)
+      Report.create!(subject: creator.profile, reason: "violence", details: "Sensitive report")
+      mail = ActionMailer::Base.deliveries.last
+      expect(mail.to).to eq([ admin.email ])
+      expect(mail.encoded).not_to include("Sensitive report")
+    end
+
     it "excludes the subject from urgent mail even outside the safety responder list" do
       creator.update!(role: "admin")
       admin.verify_email!

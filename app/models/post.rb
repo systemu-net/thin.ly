@@ -230,6 +230,12 @@ class Post < ApplicationRecord
   end
 
   def content_ready
+    # A draft or scheduled post can predate the reviewer's upload exclusion.
+    if ChildSafety.launch_conflict?(user_id) && photos.any?
+      errors.add(:base, "Remove the photos to publish a text post from the review account.")
+      return
+    end
+
     if persisted?
       # Serialize with admin takedowns until save commits. Lock a separate
       # projection: reloading self here would discard the pending transition.

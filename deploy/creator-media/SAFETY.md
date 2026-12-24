@@ -19,7 +19,7 @@ to approve, not evidence of compliance. No automatic report is filed.
    published contact, notice/counter-notice process and repeat-infringer
    procedure. These are external launch requirements, not settings.
 3. Choose exactly one mode. The [manual pilot](#phase-1-manual-pilot),
-   [Rekognition-only founder pilot](#founder-pilot) and
+   [Rekognition-only founder pilot](#founder-pilot), [Creator Launch Mode](#creator-launch-mode) and
    [all-creator Rekognition mode](#all-creators-with-rekognition) do not use Hive.
    For `founder` (dual checks), the [hybrid pilot](#phase-2-hybrid-pilot)
    or `hive_combined`, obtain approval
@@ -65,11 +65,12 @@ Configure the web and worker consistently. Never paste keys into chat.
 | Setting | Requirement |
 | --- | --- |
 | MEDIA_BUCKET / MEDIA_REGION / MEDIA_MODERATION | Dedicated normal bucket / us-east-1 / rekognition. Never off. |
-| CHILD_SAFETY_PROVIDER | `founder_rekognition` or `founder` (one uploader), `manual_review` or `hybrid` (invitation only), `creators_rekognition` or `hive_combined` (global); no automatic fallback |
+| CHILD_SAFETY_PROVIDER | `founder_rekognition` or `founder` (one uploader), `manual_review` or `hybrid` (invitation only), `creator_launch` (all except reviewer), `creators_rekognition` or `hive_combined` (global); no automatic fallback |
 | HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required for `founder`, `hybrid` and `hive_combined`. Exact approved Combined project and its secret |
-| CHILD_SAFETY_EMAIL | Single monitored pager address. Both founder modes can default to the designated admin's verified account email. Test acknowledgment and escalation. |
-| CHILD_SAFETY_ADMIN_IDS | At least two distinct, trained current admins by comma-separated numeric user ID. Confirm their individual alert addresses. Founder modes must include the founder. Restricts reviews and child reports, not vault access. |
-| CHILD_SAFETY_FOUNDER_ID | Both founder modes: the one permitted uploader's numeric user ID, never a handle, email or list. |
+| CHILD_SAFETY_EMAIL | Single monitored pager address. Founder modes and Creator Launch can default to the designated admin's verified account email. Test acknowledgment and escalation. |
+| CHILD_SAFETY_ADMIN_IDS | Creator Launch: only the excluded reviewer. Otherwise at least two distinct, trained current admins by comma-separated numeric user ID. Confirm their individual alert addresses. Founder modes must include the founder. Restricts reviews and child reports, not vault access. |
+| CHILD_SAFETY_FOUNDER_ID | Numeric user ID of the excluded reviewer in Creator Launch, or the only permitted uploader in founder pilots. |
+| CHILD_SAFETY_ESCALATION_EMAIL | Creator Launch only: a separately controlled, restricted, monitored contact for reports and incidents about the reviewer. No account privileges. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
 | CHILD_SAFETY_RUNBOOK_APPROVED | true only after documented organizational approval and drills |
 | MEDIA_UPLOADS_ENABLED | true only at explicit launch. Covers, upload targets, completion, URL/MCP imports and queued processing share this global gate. |
@@ -148,6 +149,53 @@ not a clearance or a report. Complete the safeguards above except Hive enrollmen
    not rejection, escalation, or incident recovery. It is not a takedown of
    existing approved media. Reconcile outstanding jobs and pilot holds
    before changing modes. **Do not use the global `hive_combined` mode for any pilot.**
+
+## Creator Launch Mode
+
+This is **not** the founder pilot. The founder is the only reviewer of
+flagged photos and is excluded from post and cover uploads, even with old
+grants. Text posts, existing published photos and the avatar uploader are
+unchanged. Other creators with posts enabled need no personal grants or paid
+plan. Fans and anonymous visitors cannot upload.
+
+Deploy the report migration first. With uploads off on all web and worker
+nodes, drain previous uploads and holds. Configure the normal storage,
+evidence vault and recovery schedule above. For thin.ly account 1:
+
+```dotenv
+MEDIA_UPLOADS_ENABLED=false
+CHILD_SAFETY_PROVIDER=creator_launch
+CHILD_SAFETY_FOUNDER_ID=1
+CHILD_SAFETY_ADMIN_IDS=1
+MEDIA_REGION=us-east-1
+MEDIA_MODERATION=rekognition
+CREATOR_FEATURES=posts,members
+```
+
+1. Confirm account 1 is a trained admin with verified email. Set
+   `CHILD_SAFETY_ESCALATION_EMAIL` separately to an independent on-call
+   contact, **not** the reviewer, a shared inbox they can read, an alias or
+   a forward to them. Code checks the address format and direct conflicts,
+   not ownership. This contact needs no app admin account. All reports about
+   the reviewer (including nonurgent ones) and their media incidents page
+   that contact by ID only. Before approval, verify independent restricted
+   operations can triage those IDs, preserve evidence and take action outside
+   the app queue. Arrange separate backup coverage and test failed delivery.
+   Without that route, keep intake off.
+2. Run `bin/rails runner deploy/creator-media/check_safety.rb` with the
+   reviewer's handle, then with another creator's handle. Check the excluded
+   ID, text-only policy, independent pager and pending queue. In staging test
+   both accounts, a cover, a members-only photo, rejected imports, service
+   outages and report routing. Rekognition clears release for the intended
+   audience only. No Hive matching runs (`not_run`); errors cannot release.
+3. Review flags in **Team > Reports > Photo review** using the designated
+   account, not an API key. Only a private preview can authorize approval.
+   Escalate suspected incidents under the response procedure below. Pause
+   intake if coverage fails. Drain pending work **before** changing modes or
+   reviewer IDs: held launch photos do not transfer to a different reviewer.
+4. Only after drills and approval of this specific policy may you set
+   `CHILD_SAFETY_RUNBOOK_APPROVED=true` and explicitly activate the master
+   switch on every node. Recheck preflight for both accounts.
 
 ## All creators with Rekognition
 
@@ -295,7 +343,8 @@ using Phase 1 if Hive is not enrolled. Never interpret an outage as clearance.
 Reports retain the author's user ID after content deletion. Subjects cannot
 see, count or act on their own reports. For a report or media incident about
 a named responder, the service sends only a reference to another named
-responder's confirmed address. Test both directions. A missing independent
+responder's confirmed address or, in Creator Launch, the independent
+escalation contact. Test both directions. A missing independent
 recipient raises a delivery error; monitor retries and use the external
 escalation path immediately. Keep pager and backup inboxes independent.
 Legacy reports whose authors cannot be recovered are excluded from the app

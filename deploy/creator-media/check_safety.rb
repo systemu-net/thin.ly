@@ -10,13 +10,23 @@ unless recovery&.enabled? && recovery.klass == "MediaSafetyRecoveryJob" && recov
 end
 missing << "outstanding media cases" if MediaSafetyCase.incomplete.exists?
 missing << "unattributed open reports (restricted triage required)" if Report.unresolved.exists?(subject_user_id: nil)
-global = ChildSafety.all_creators? || !ChildSafety.pilot_mode
+global = ChildSafety.grant_free? || !ChildSafety.pilot_mode
 puts "Global photo intake: #{global && MediaStorage.photo_intake_open? ? 'enabled' : 'disabled'}"
 if (mode = ChildSafety.pilot_mode)
   pending = MediaAsset.where(status: "held").where("moderation->>'review_mode' = ?", mode)
-  if ChildSafety.all_creators?
+  if ChildSafety.grant_free?
     missing << "CREATOR_FEATURES must include posts for everyone" unless Profile.features_for_everyone.include?("posts")
-    puts "#{mode}: all creators with posts, no personal grants, #{pending.count} waiting for review"
+    audience = "all creators with posts"
+    if ChildSafety.creator_launch?
+      audience += " except the sole reviewer (ID #{ChildSafety.launch_reviewer_id || 'invalid'})"
+      puts "Independent escalation: #{ChildSafety.launch_escalation ? 'configured, verify delivery' : 'missing or conflicting'}"
+      if ChildSafety.launch_reviewer_id
+        stranded = MediaAsset.where(status: %w[uploaded processing held]).where("moderation->>'review_mode' = ?", mode)
+          .where("moderation->>'launch_reviewer_id' IS DISTINCT FROM ? OR user_id = ?", ChildSafety.launch_reviewer_id.to_s, ChildSafety.launch_reviewer_id)
+        missing << "pending launch photos without an eligible reviewer" if stranded.exists?
+      end
+    end
+    puts "#{mode}: #{audience}, no personal grants, #{pending.count} waiting for review"
     puts "Auto-approve after Rekognition passes (no Hive matching); flags require independent review"
     puts "Responders with confirmed alert addresses: #{ChildSafety.verified_responders.count}"
   else
@@ -32,7 +42,12 @@ if (mode = ChildSafety.pilot_mode)
   if ARGV.first.present? || ChildSafety.founder_pilot?
     user = ARGV.first.present? ? Profile.find_by_handle(ARGV.first)&.user : User.find_by(id: ChildSafety.founder_id)
     profile = MediaStorage.pilot_profile(user)
-    missing << "eligible pilot creator" unless profile
+    if ChildSafety.creator_launch? && user && user.id == ChildSafety.launch_reviewer_id
+      missing << "reviewer must not upload" if profile
+      puts "Selected creator policy: reviewer, text posts only"
+    elsif !profile
+      missing << "eligible pilot creator"
+    end
     puts "Selected creator intake: #{MediaStorage.photo_uploads_enabled?(user) ? 'enabled' : 'disabled'}"
     automatic = ChildSafety::AUTO_PILOT_MODES.include?(mode) && MediaStorage.auto_eligible?(user)
     missing << "founder photo_auto_approval grant" if ChildSafety.founder_pilot? && !automatic

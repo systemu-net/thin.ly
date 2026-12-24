@@ -49,17 +49,21 @@ module MediaStorage
   def pilot_profile(user, lock: false)
     return unless user&.persisted?
     return if ChildSafety.founder_pilot? && user.id != ChildSafety.founder_id
+    if ChildSafety.creator_launch?
+      reviewer_id = ChildSafety.launch_reviewer_id
+      return if reviewer_id.nil? || user.id == reviewer_id
+    end
 
     creators = Profile.joins(:user).merge(User.creators)
     creators = creators.where(users: { role: "admin" }) if ChildSafety.founder_pilot?
     creators = creators.lock("FOR SHARE") if lock
     profile = Profile.uncached { creators.find_by(user_id: user.id) }
-    profile if profile&.posts_enabled? && (ChildSafety.all_creators? || profile.feature?(:photo_uploads))
+    profile if profile&.posts_enabled? && (ChildSafety.grant_free? || profile.feature?(:photo_uploads))
   end
 
   def auto_eligible?(user, lock: false)
     profile = pilot_profile(user, lock: lock)
-    profile.present? && (ChildSafety.all_creators? || profile.feature?(:photo_auto_approval))
+    profile.present? && (ChildSafety.grant_free? || profile.feature?(:photo_auto_approval))
   end
 
   def build

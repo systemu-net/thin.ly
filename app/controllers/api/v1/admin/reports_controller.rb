@@ -57,7 +57,9 @@ module Api
 
         def require_admin
           no_store
-          head :not_found unless current_user.admin?
+          return head :not_found unless current_user.admin?
+
+          head :not_found if ChildSafety.creator_launch? && (current_api_key || !ChildSafety.launch_reviewer?(current_user))
         end
 
         def visible_reports

@@ -54,7 +54,7 @@ class Report < ApplicationRecord
   # SQL != also excludes legacy reports where the author could not be recovered.
   scope :independent_of, ->(user) { where.not(subject_user_id: user.id) }
 
-  after_create_commit :alert_admins, if: :urgent?
+  after_create_commit :alert_admins, if: -> { urgent? || ChildSafety.launch_conflict?(subject_user_id) }
 
   def self.fingerprint(ip)
     return nil if ip.blank?

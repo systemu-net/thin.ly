@@ -127,6 +127,85 @@ RSpec.describe ChildSafety do
       end
     end
 
+    context "in Creator Launch Mode" do
+      let(:creator) { create(:user) }
+      let(:escalation) { "independent@example.org" }
+
+      before do
+        primary.verify_email!
+        ENV.update("CHILD_SAFETY_PROVIDER" => "creator_launch", "MEDIA_REGION" => "us-east-1",
+                   "CREATOR_FEATURES" => "posts,members", "CHILD_SAFETY_FOUNDER_ID" => primary.id.to_s,
+                   "CHILD_SAFETY_ADMIN_IDS" => primary.id.to_s, "CHILD_SAFETY_ESCALATION_EMAIL" => escalation)
+        ENV.delete("HIVE_CSA_PROJECT_ID")
+        ENV.delete("HIVE_CSA_API_KEY")
+      end
+
+      it "requires one confirmed admin matching the excluded account, the vault, runbook and master switch" do
+        expect(MediaStorage.photo_uploads_enabled?(creator)).to be(true)
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
+        %w[CHILD_SAFETY_FOUNDER_ID CHILD_SAFETY_ADMIN_IDS CHILD_SAFETY_BUCKET CHILD_SAFETY_KMS_KEY_ARN
+           CHILD_SAFETY_RUNBOOK_APPROVED MEDIA_UPLOADS_ENABLED MEDIA_REGION].each do |key|
+          value = ENV.delete(key)
+          expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false), "missing #{key}"
+          ENV[key] = value
+        end
+        backup.verify_email!
+        [ backup.id.to_s, "#{primary.id},#{backup.id}", "#{primary.id}x" ].each do |ids|
+          ENV["CHILD_SAFETY_ADMIN_IDS"] = ids
+          expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+          expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
+        end
+        ENV["CHILD_SAFETY_ADMIN_IDS"] = primary.id.to_s
+        primary.update!(email: "changed@example.org")
+        expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+        expect(described_class.contact_for(primary.id)).to eq(escalation)
+        primary.verify_email!
+        primary.update!(role: "member")
+        expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+        expect(described_class.contact_for(primary.id)).to eq(escalation)
+      end
+
+      it "never routes the reviewer's own alerts to the reviewer or shared pager" do
+        expect(described_class.contact_for(creator.id)).to eq("safety@example.org")
+        expect(described_class.contact_for(primary.id)).to eq(escalation)
+        [ "", "bad", "a@example.org,b@example.org", primary.email.upcase, " SAFETY@example.org " ].each do |value|
+          ENV["CHILD_SAFETY_ESCALATION_EMAIL"] = value
+          expect(described_class.blockers).to include("CHILD_SAFETY_ESCALATION_EMAIL")
+          expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+          expect { described_class.contact_for(primary.id) }.to raise_error(ChildSafety::Unavailable)
+        end
+      end
+
+      it "can use the confirmed reviewer inbox for other creators but not for conflicts" do
+        ENV.delete("CHILD_SAFETY_EMAIL")
+        expect(described_class.contact_for(creator.id)).to eq(primary.email)
+        incident = MediaSafetyCase.create!(user_id: primary.id, media_asset_id: 7, upload_key: "media/uploads/abc",
+          signal: "manual", provider_reference: "test")
+        expect(ReportMailer.with(case_id: incident.id).media_alert.to).to eq([ escalation ])
+        ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
+        expect { ReportMailer.with(case_id: incident.id).media_alert.to }.to raise_error(ChildSafety::Unavailable)
+      end
+
+      it "identifies the intentional exclusion in preflight without exposing either address" do
+        stub_const("ARGV", [ primary.profile.handle ])
+        allow(MediaModeration).to receive(:current).and_return(MediaModeration::Rekognition.new)
+        recovery = double(enabled?: true, klass: "MediaSafetyRecoveryJob", cron: "*/2 * * * *")
+        allow(Sidekiq::Cron::Job).to receive(:find).with("media_safety_recovery").and_return(recovery)
+        preflight = Rails.root.join("deploy/creator-media/check_safety.rb")
+        expect { load preflight }.to output(satisfy do |text|
+          text.include?("except the sole reviewer (ID #{primary.id})") && text.include?("Selected creator intake: disabled") &&
+            text.include?("reviewer, text posts only") && !text.include?(primary.email) && !text.include?(escalation)
+        end).to_stdout
+        held = ready_photo(creator, status: "held")
+        held.update!(moderation: held.moderation.merge("launch_reviewer_id" => backup.id))
+        expect { load preflight }.to raise_error(SystemExit, /pending launch photos/)
+          .and output(/waiting for review/).to_stdout.and output(/NOT READY/).to_stderr
+        ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
+        expect { load preflight }.to raise_error(SystemExit, /CHILD_SAFETY_ESCALATION_EMAIL/)
+          .and output(/Global photo intake: disabled/).to_stdout.and output(/NOT READY/).to_stderr
+      end
+    end
+
     context "with a founder pilot" do
       let(:incident) do
         MediaSafetyCase.create!(user_id: primary.id, media_asset_id: 7, upload_key: "media/uploads/abc",

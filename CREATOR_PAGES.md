@@ -367,7 +367,8 @@ To run without a tunnel, start Rails on localhost:3000, then run
 - The [hybrid pilot](deploy/creator-media/SAFETY.md#phase-2-hybrid-pilot) still requires an individual upload grant. Only creators with a separate `photo_auto_approval` grant at upload and release skip human review, and only after both Hive Combined and Rekognition clear the photo.
 - The [founder pilot](deploy/creator-media/SAFETY.md#founder-pilot) limits uploads to one designated admin. Both modes require the same grants for automatic release: `founder` requires both checks, while `founder_rekognition` uses only Rekognition and does not match known abuse material.
 - [All creators with Rekognition](deploy/creator-media/SAFETY.md#all-creators-with-rekognition) uses `creators_rekognition`. Creators with posts need no personal grants. Clean results release automatically without Hive, flags stay private, and failed checks never release files.
-- Both founder modes and all-creator Rekognition require at least two trained responders with confirmed alert addresses. Reports and safety alerts about a responder are restricted to other responders.
+- [Creator Launch Mode](deploy/creator-media/SAFETY.md#creator-launch-mode) uses `creator_launch`. Same Rekognition policy, except the sole photo reviewer cannot upload post photos or covers. Reports about the reviewer go by reference to a separate restricted escalation contact, not a second app admin.
+- Both founder modes and `creators_rekognition` require at least two trained responders with confirmed alert addresses. Reports and safety alerts about a responder are restricted to other responders.
 - Held photos wait under Team → Reports → **Photo review**. Pilot reviews are restricted to named responders other than the uploader. They can allow, reject or escalate to restricted preservation. A post with a held photo can't go out.
 
 **Different from the plan**
