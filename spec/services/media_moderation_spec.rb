@@ -11,6 +11,27 @@ RSpec.describe MediaModeration do
     end
   end
 
+  describe MediaModeration::Rekognition do
+    let(:client) { Aws::Rekognition::Client.new(stub_responses: true, region: "us-east-1") }
+    let(:checker) { described_class.new(client: client) }
+
+    before { allow(checker).to receive(:jpeg).and_return("image") }
+
+    it "counts a timeout and blocks the next attempt at the limit" do
+      allow(RekognitionUsage).to receive(:attempt_limit).and_return(1)
+      client.stub_responses(:detect_moderation_labels, Timeout::Error)
+      expect { checker.check("photo") }.to raise_error(Timeout::Error)
+      expect { checker.check("photo") }.to raise_error(RekognitionUsage::Exhausted)
+      expect(client.api_requests.size).to eq(1)
+    end
+
+    it "sends nothing when the counter cannot be written" do
+      allow(RekognitionUsage).to receive(:reserve!).and_raise(ActiveRecord::StatementInvalid)
+      expect { checker.check("photo") }.to raise_error(ActiveRecord::StatementInvalid)
+      expect(client.api_requests).to be_empty
+    end
+  end
+
   describe MediaModeration::Rekognition, if: PhotoFixtures.imagemagick? do
     let(:dir) { Pathname(Dir.mktmpdir("moderation-spec")) }
     let(:photo) do

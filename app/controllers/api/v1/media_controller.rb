@@ -23,6 +23,9 @@ module Api
       idempotent :create
 
       def create
+        if Rails.env.production? && !RekognitionUsage.available?
+          return render json: { error: RekognitionUsage::PAUSED }, status: :service_unavailable
+        end
         unless MediaAsset.upload_allowed?(current_user)
           return render json: { error: "That's a lot of photos in an hour. Give it a little while." }, status: :too_many_requests
         end

@@ -60,6 +60,22 @@ RSpec.describe "Creator photo pilot", type: :request do
     photo
   end
 
+  it "blocks new uploads and imports and fails queued media privately at the shared limit" do
+    allow(RekognitionUsage).to receive(:attempt_limit).and_return(1)
+    queued = staged_photo
+    queued.update!(status: "uploaded")
+    held = upload
+    expect { start }.not_to change(MediaAsset, :count)
+    expect(response).to have_http_status(:service_unavailable)
+    expect(MediaImport).not_to receive(:addresses_for)
+    expect { MediaImport.call(user: creator, url: "https://example.org/test.jpg") }.to raise_error(MediaImport::Error, /paused/)
+    2.times { MediaProcessJob.perform_now(queued.id) }
+    expect(queued.reload.status).to eq("failed")
+    expect(queued.variants).to be_empty
+    expect(held.processing_allowed?).to be(true)
+    expect(client.api_requests.size).to eq(1)
+  end
+
   it "reports per-account eligibility, blocks unauthorized uploads and imports, and leaves text posts alone" do
     other = make_poster(create(:user), handle: "othercreator").user
     [ creator, other ].each do |user|

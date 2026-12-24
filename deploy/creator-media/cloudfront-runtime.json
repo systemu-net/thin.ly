@@ -1,0 +1,20 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadMediaSigningKey",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:thinly/media-cdn-private-key-??????"
+    },
+    {
+      "Sid": "PurgeCreatorMediaOnPrivacyChange",
+      "Effect": "Allow",
+      "Action": "cloudfront:CreateInvalidation",
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:distribution/*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Project": "thinly-creator-media" }
+      }
+    }
+  ]
+}

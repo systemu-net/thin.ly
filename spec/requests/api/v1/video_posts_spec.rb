@@ -67,6 +67,18 @@ RSpec.describe "Native videos", type: :request do
     expect(clip.api_json[:urls]).to eq({})
   end
 
+  it "does not start scanning a video when the remaining budget cannot cover every sample" do
+    clip = upload("video")
+    allow(RekognitionUsage).to receive(:attempt_limit).and_return(1)
+    allow(VideoTranscoder).to receive(:new).and_return(instance_double(VideoTranscoder, call: [ {}, %w[first last] ]))
+    checker = MediaModeration::Rekognition.new
+    expect(checker).not_to receive(:check)
+    MediaPipeline.new(clip, moderation: checker).call
+    expect(clip.reload.status).to eq("failed")
+    expect(clip.error).to include("paused")
+    expect(clip.variants).to be_empty
+  end
+
   it "rejects overlong videos before encoding" do
     service = VideoTranscoder.new(dir.join("source"), dir)
     File.binwrite(dir.join("source"), "x" * 32)
