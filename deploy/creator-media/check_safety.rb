@@ -19,7 +19,11 @@ if (mode = ChildSafety.pilot_mode)
     audience = "all creators with posts"
     if ChildSafety.creator_launch?
       audience += " except the sole reviewer (ID #{ChildSafety.launch_reviewer_id || 'invalid'})"
-      puts "Independent escalation: #{ChildSafety.launch_escalation ? 'configured, verify delivery' : 'missing or conflicting'}"
+      if ChildSafety.launch_escalation
+        puts "Optional independent escalation: configured, verify delivery"
+      else
+        puts "WARNING: No safe independent contact. Reports about the reviewer stay open and restricted without email."
+      end
       if ChildSafety.launch_reviewer_id
         stranded = MediaAsset.where(status: %w[uploaded processing held]).where("moderation->>'review_mode' = ?", mode)
           .where("moderation->>'launch_reviewer_id' IS DISTINCT FROM ? OR user_id = ?", ChildSafety.launch_reviewer_id.to_s, ChildSafety.launch_reviewer_id)

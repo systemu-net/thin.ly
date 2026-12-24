@@ -165,13 +165,14 @@ RSpec.describe ChildSafety do
         expect(described_class.contact_for(primary.id)).to eq(escalation)
       end
 
-      it "never routes the reviewer's own alerts to the reviewer or shared pager" do
+      it "rejects unsafe escalation addresses without changing upload eligibility" do
         expect(described_class.contact_for(creator.id)).to eq("safety@example.org")
         expect(described_class.contact_for(primary.id)).to eq(escalation)
         [ "", "bad", "a@example.org,b@example.org", primary.email.upcase, " SAFETY@example.org " ].each do |value|
           ENV["CHILD_SAFETY_ESCALATION_EMAIL"] = value
-          expect(described_class.blockers).to include("CHILD_SAFETY_ESCALATION_EMAIL")
-          expect(MediaStorage.photo_uploads_enabled?(creator)).to be(false)
+          expect(described_class.blockers).to be_empty
+          expect(MediaStorage.photo_uploads_enabled?(creator)).to be(true)
+          expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
           expect { described_class.contact_for(primary.id) }.to raise_error(ChildSafety::Unavailable)
         end
       end
@@ -183,6 +184,8 @@ RSpec.describe ChildSafety do
           signal: "manual", provider_reference: "test")
         expect(ReportMailer.with(case_id: incident.id).media_alert.to).to eq([ escalation ])
         ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
+        expect(MediaStorage.photo_uploads_enabled?(creator)).to be(true)
+        expect(described_class.contact_for(creator.id)).to eq(primary.email)
         expect { ReportMailer.with(case_id: incident.id).media_alert.to }.to raise_error(ChildSafety::Unavailable)
       end
 
@@ -196,13 +199,15 @@ RSpec.describe ChildSafety do
           text.include?("except the sole reviewer (ID #{primary.id})") && text.include?("Selected creator intake: disabled") &&
             text.include?("reviewer, text posts only") && !text.include?(primary.email) && !text.include?(escalation)
         end).to_stdout
+        ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
+        expect { load preflight }.to output(satisfy do |text|
+          text.include?("WARNING: No safe independent contact") && text.include?("Global photo intake: enabled") &&
+            text.include?("Selected creator intake: disabled") && !text.include?(primary.email)
+        end).to_stdout
         held = ready_photo(creator, status: "held")
         held.update!(moderation: held.moderation.merge("launch_reviewer_id" => backup.id))
         expect { load preflight }.to raise_error(SystemExit, /pending launch photos/)
           .and output(/waiting for review/).to_stdout.and output(/NOT READY/).to_stderr
-        ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
-        expect { load preflight }.to raise_error(SystemExit, /CHILD_SAFETY_ESCALATION_EMAIL/)
-          .and output(/Global photo intake: disabled/).to_stdout.and output(/NOT READY/).to_stderr
       end
     end
 

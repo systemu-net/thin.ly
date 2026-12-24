@@ -62,7 +62,7 @@ module ChildSafety
     address = ENV["CHILD_SAFETY_ESCALATION_EMAIL"].to_s.strip
     return unless launch_reviewer_id && URI::MailTo::EMAIL_REGEXP.match?(address)
 
-    # Demotion or an email change must pause uploads, not silence reports.
+    # Never send a conflict alert to the subject or the shared pager.
     reviewer_email = User.where(id: launch_reviewer_id).pick(:email)
     return if [ reviewer_email, ENV["CHILD_SAFETY_EMAIL"] ].any? { |other| address.casecmp?(other.to_s.strip) }
 
@@ -117,7 +117,6 @@ module ChildSafety
     if creator_launch?
       missing << "CHILD_SAFETY_FOUNDER_ID" unless founder_id
       missing << "CHILD_SAFETY_ADMIN_IDS (only the confirmed founder admin)" unless launch_reviewer_id && verified_responders.exists?
-      missing << "CHILD_SAFETY_ESCALATION_EMAIL" unless launch_escalation
     else
       ids = responder_ids
       missing << "CHILD_SAFETY_FOUNDER_ID" if founder_pilot? && !ids.include?(founder_id)

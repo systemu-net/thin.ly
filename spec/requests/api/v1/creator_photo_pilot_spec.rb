@@ -360,8 +360,9 @@ RSpec.describe "Creator photo pilot", type: :request do
 
     before do
       reviewer.verify_email!
+      ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
       ENV.update("CHILD_SAFETY_ADMIN_IDS" => reviewer.id.to_s, "CHILD_SAFETY_FOUNDER_ID" => reviewer.id.to_s,
-                 "CHILD_SAFETY_ESCALATION_EMAIL" => "independent@example.org", "CREATOR_FEATURES" => "posts,members")
+                 "CREATOR_FEATURES" => "posts,members")
     end
 
     include_examples "creator access without grants"

@@ -73,6 +73,10 @@ class Report < ApplicationRecord
   private
 
   def alert_admins
+    # Keep reviewer reports open and restricted until a safe route exists.
+    # The mailer rechecks the recipient at delivery time for queued alerts.
+    return if ChildSafety.launch_conflict?(subject_user_id) && !ChildSafety.launch_escalation
+
     ReportMailer.with(report_id: id).urgent.deliver_later
   end
 end

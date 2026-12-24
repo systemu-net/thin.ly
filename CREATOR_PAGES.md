@@ -258,7 +258,7 @@ early. Social features then make the pages feel alive.
   - "⋯" on every page → **Report this page** (anyone, signed in or not; 11 plain reasons) or **Block @handle**.
   - Creators block a supporter who paid while signed in, from Earnings.
   - A block works both ways: no new supports, and the blocked person's supports leave the public wall.
-  - Child-safety reports page the restricted on-call contact by reference only; self-harm and violence reports notify admins.
+  - Child-safety reports page the restricted on-call contact by reference only; self-harm and violence reports notify admins. Reports about the Creator Launch reviewer never go to that reviewer or the shared pager.
   - Admins work the queue at `/admin/reports`: dismiss, acted on, or make the page private.
 - **The new-supporter email**, the moment Stripe confirms a support, once per support. It can be switched off under Settings → Billing → Emails. There's an in-app notice too (`/api/v1/notifications`); the bell is phase 4.
 - **Link previews** for `/@handle`: the creator's name, bio, photo, canonical address and JSON-LD. Private and unknown handles get `noindex`. Verified for X, LinkedIn, Slack, Facebook/WhatsApp and iMessage crawlers.
@@ -367,7 +367,7 @@ To run without a tunnel, start Rails on localhost:3000, then run
 - The [hybrid pilot](deploy/creator-media/SAFETY.md#phase-2-hybrid-pilot) still requires an individual upload grant. Only creators with a separate `photo_auto_approval` grant at upload and release skip human review, and only after both Hive Combined and Rekognition clear the photo.
 - The [founder pilot](deploy/creator-media/SAFETY.md#founder-pilot) limits uploads to one designated admin. Both modes require the same grants for automatic release: `founder` requires both checks, while `founder_rekognition` uses only Rekognition and does not match known abuse material.
 - [All creators with Rekognition](deploy/creator-media/SAFETY.md#all-creators-with-rekognition) uses `creators_rekognition`. Creators with posts need no personal grants. Clean results release automatically without Hive, flags stay private, and failed checks never release files.
-- [Creator Launch Mode](deploy/creator-media/SAFETY.md#creator-launch-mode) uses `creator_launch`. Same Rekognition policy, except the sole photo reviewer cannot upload post photos or covers. Reports about the reviewer go by reference to a separate restricted escalation contact, not a second app admin.
+- [Creator Launch Mode](deploy/creator-media/SAFETY.md#creator-launch-mode) uses `creator_launch`. Same Rekognition policy, except the sole photo reviewer cannot upload post photos or covers. A separate escalation inbox is optional. Reports about the reviewer stay hidden from them and open for independent review. Only a safe independent inbox receives a reference; without one, no email is sent.
 - Both founder modes and `creators_rekognition` require at least two trained responders with confirmed alert addresses. Reports and safety alerts about a responder are restricted to other responders.
 - Held photos wait under Team → Reports → **Photo review**. Pilot reviews are restricted to named responders other than the uploader. They can allow, reject or escalate to restricted preservation. A post with a held photo can't go out.
 

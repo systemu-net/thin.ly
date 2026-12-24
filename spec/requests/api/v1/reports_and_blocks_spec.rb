@@ -133,6 +133,43 @@ RSpec.describe "Reports and blocks", type: :request do
       expect(sensitive.last.reload.resolved_by).to eq(admin)
     end
 
+    it "keeps reviewer reports open and inaccessible in Creator Launch Mode without a safe escalation inbox" do
+      admin.verify_email!
+      profile = make_poster(admin, handle: "soleadmin")
+      item = publish_post(profile, caption: "Text", photos: 0)
+      comment = Comment.create!(post: item, user: admin, body: "A reply")
+      allow(Rails.env).to receive(:production?).and_return(true)
+      stub_const("ENV", ENV.to_h.except("CHILD_SAFETY_ESCALATION_EMAIL").merge("CHILD_SAFETY_PROVIDER" => "creator_launch",
+        "CHILD_SAFETY_FOUNDER_ID" => admin.id.to_s, "CHILD_SAFETY_ADMIN_IDS" => admin.id.to_s,
+        "CHILD_SAFETY_EMAIL" => "pager@example.org"))
+      ActionMailer::Base.deliveries.clear
+
+      post "/api/v1/reports", params: { handle: profile.handle, reason: "child_safety", details: "Private" },
+        headers: auth_headers(creator), as: :json
+      expect(response).to have_http_status(:created)
+      entries = [ Report.last ]
+      ENV["CHILD_SAFETY_ESCALATION_EMAIL"] = admin.email.upcase
+      entries << Report.create!(subject: item, reason: "violence")
+      ENV["CHILD_SAFETY_ESCALATION_EMAIL"] = "pager@example.org"
+      entries << Report.create!(subject: comment, reason: "spam")
+      comment.destroy!
+      expect { ReportMailer.with(report_id: entries.first.id).urgent.deliver_now }.to raise_error(ChildSafety::Unavailable)
+      expect(ActionMailer::Base.deliveries).to be_empty
+      expect(Report.unresolved.where(subject_user_id: admin.id)).to match_array(entries)
+
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body["open"]).to eq(1)
+      expect(response.parsed_body["reports"].sole["id"]).to eq(report.id)
+      entries.each do |entry|
+        patch "/api/v1/admin/reports/#{entry.id}", params: { status: "dismissed" }, headers: auth_headers(admin), as: :json
+        expect(response).to have_http_status(:not_found)
+        expect { entry.resolve!(by: admin, status: "actioned") }.to raise_error(ActiveRecord::RecordNotFound)
+        expect(entry.reload.status).to eq("open")
+      end
+      Report.create!(subject: creator.profile, reason: "child_safety")
+      expect(ActionMailer::Base.deliveries.sole.to).to eq([ "pager@example.org" ])
+    end
+
     it "routes even nonurgent reports about the Creator Launch Mode reviewer outside their queue, by ID only" do
       admin.verify_email!
       other = create(:user, role: "admin")

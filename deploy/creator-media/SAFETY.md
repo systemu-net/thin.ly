@@ -70,7 +70,7 @@ Configure the web and worker consistently. Never paste keys into chat.
 | CHILD_SAFETY_EMAIL | Single monitored pager address. Founder modes and Creator Launch can default to the designated admin's verified account email. Test acknowledgment and escalation. |
 | CHILD_SAFETY_ADMIN_IDS | Creator Launch: only the excluded reviewer. Otherwise at least two distinct, trained current admins by comma-separated numeric user ID. Confirm their individual alert addresses. Founder modes must include the founder. Restricts reviews and child reports, not vault access. |
 | CHILD_SAFETY_FOUNDER_ID | Numeric user ID of the excluded reviewer in Creator Launch, or the only permitted uploader in founder pilots. |
-| CHILD_SAFETY_ESCALATION_EMAIL | Creator Launch only: a separately controlled, restricted, monitored contact for reports and incidents about the reviewer. No account privileges. |
+| CHILD_SAFETY_ESCALATION_EMAIL | Optional in Creator Launch: separately controlled, monitored address for ID-only alerts about the reviewer. Does not grant account privileges or control upload eligibility. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
 | CHILD_SAFETY_RUNBOOK_APPROVED | true only after documented organizational approval and drills |
 | MEDIA_UPLOADS_ENABLED | true only at explicit launch. Covers, upload targets, completion, URL/MCP imports and queued processing share this global gate. |
@@ -172,19 +172,23 @@ MEDIA_MODERATION=rekognition
 CREATOR_FEATURES=posts,members
 ```
 
-1. Confirm account 1 is a trained admin with verified email. Set
-   `CHILD_SAFETY_ESCALATION_EMAIL` separately to an independent on-call
-   contact, **not** the reviewer, a shared inbox they can read, an alias or
-   a forward to them. Code checks the address format and direct conflicts,
-   not ownership. This contact needs no app admin account. All reports about
-   the reviewer (including nonurgent ones) and their media incidents page
-   that contact by ID only. Before approval, verify independent restricted
-   operations can triage those IDs, preserve evidence and take action outside
-   the app queue. Arrange separate backup coverage and test failed delivery.
-   Without that route, keep intake off.
+1. Confirm account 1 is a trained admin with verified email. Verify the
+   primary pager for other creators. `CHILD_SAFETY_ESCALATION_EMAIL` is
+   optional for uploads. If configured, use an independent inbox for ID-only
+   alerts about the reviewer. Never use an alias, shared mailbox or forward
+   accessible by the reviewer. The app checks format and direct conflicts,
+   not ownership. This contact needs no app admin account.
+
+   Without a safe address, reports about the reviewer, **including urgent
+   reports**, stay open without an email. The reviewer cannot see, count or
+   resolve them. There is no fallback to the primary pager. Plan restricted
+   triage outside the reviewer's account; configuring an inbox later does
+   not notify it of earlier reports. Have authorized independent operations
+   check open reports for the reviewer's stored `subject_user_id` and handle
+   urgent cases immediately. Never give the subject access to that backlog.
 2. Run `bin/rails runner deploy/creator-media/check_safety.rb` with the
    reviewer's handle, then with another creator's handle. Check the excluded
-   ID, text-only policy, independent pager and pending queue. In staging test
+   ID, text-only policy, optional escalation warning and pending queue. In staging test
    both accounts, a cover, a members-only photo, rejected imports, service
    outages and report routing. Rekognition clears release for the intended
    audience only. No Hive matching runs (`not_run`); errors cannot release.
@@ -343,10 +347,12 @@ using Phase 1 if Hive is not enrolled. Never interpret an outage as clearance.
 Reports retain the author's user ID after content deletion. Subjects cannot
 see, count or act on their own reports. For a report or media incident about
 a named responder, the service sends only a reference to another named
-responder's confirmed address or, in Creator Launch, the independent
-escalation contact. Test both directions. A missing independent
-recipient raises a delivery error; monitor retries and use the external
-escalation path immediately. Keep pager and backup inboxes independent.
+responder's confirmed address or, in Creator Launch, the optional independent
+contact. New reports about the launch reviewer do not enqueue email without
+a safe destination (see above). Media incident alerts and already queued
+alerts still fail if their independent recipient is unavailable. Monitor
+retries and use the external escalation path immediately. Keep pager and
+backup inboxes independent.
 Legacy reports whose authors cannot be recovered are excluded from the app
 queue. Check preflight and triage these through restricted operations.
 
