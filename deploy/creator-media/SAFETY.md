@@ -18,9 +18,10 @@ to approve, not evidence of compliance. No automatic report is filed.
    retention. Confirm the [DMCA agent designation](https://www.copyright.gov/dmca-directory/),
    published contact, notice/counter-notice process and repeat-infringer
    procedure. These are external launch requirements, not settings.
-3. Choose exactly one mode. For the [manual pilot](#phase-1-manual-pilot),
-   no Hive account is required. For the [founder pilot](#founder-pilot),
-   [hybrid pilot](#phase-2-hybrid-pilot) or global intake, obtain approval
+3. Choose exactly one mode. The [manual pilot](#phase-1-manual-pilot) and
+   [Rekognition-only founder pilot](#founder-pilot) do not use Hive.
+   For `founder` (dual checks), the [hybrid pilot](#phase-2-hybrid-pilot)
+   or global intake, obtain approval
    and an Enterprise **Combined** project for
    [Hive with Thorn](https://docs.thehive.ai/docs/csam-detection-combined-api)
    or implement and independently validate another approved provider.
@@ -63,11 +64,11 @@ Configure the web and worker consistently. Never paste keys into chat.
 | Setting | Requirement |
 | --- | --- |
 | MEDIA_BUCKET / MEDIA_REGION / MEDIA_MODERATION | Dedicated normal bucket / us-east-1 / rekognition. Never off. |
-| CHILD_SAFETY_PROVIDER | `founder` (one uploader), `manual_review` or `hybrid` (invitation only), or `hive_combined` (global); no automatic fallback |
+| CHILD_SAFETY_PROVIDER | `founder_rekognition` or `founder` (one uploader), `manual_review` or `hybrid` (invitation only), or `hive_combined` (global); no automatic fallback |
 | HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required for `founder`, `hybrid` and `hive_combined`. Exact approved Combined project and its secret |
-| CHILD_SAFETY_EMAIL | Single monitored pager address. Only `founder` can default to the designated admin's verified account email. Test acknowledgment and escalation. |
-| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of trained current admins. At least two except in `founder`, which requires the founder's ID and permits additional reviewers. Restricts pilot reviews and child reports, not vault access. |
-| CHILD_SAFETY_FOUNDER_ID | Only for `founder`: the one permitted uploader's numeric user ID, never a handle, email or list. |
+| CHILD_SAFETY_EMAIL | Single monitored pager address. Both founder modes can default to the designated admin's verified account email. Test acknowledgment and escalation. |
+| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of trained current admins. At least two except in the founder modes, which require the founder's ID and permit additional reviewers. Restricts pilot reviews and child reports, not vault access. |
+| CHILD_SAFETY_FOUNDER_ID | Both founder modes: the one permitted uploader's numeric user ID, never a handle, email or list. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
 | CHILD_SAFETY_RUNBOOK_APPROVED | true only after documented organizational approval and drills |
 | MEDIA_UPLOADS_ENABLED | true only at explicit launch. Covers, upload targets, completion, URL/MCP imports and queued processing share this global gate. |
@@ -149,10 +150,19 @@ not a clearance or a report. Complete the safeguards above except Hive enrollmen
 
 ## Founder pilot
 
-Only the designated admin can upload post photos and covers. This changes
-the number of application admins required, **not** the automated checks,
-protected storage, reporting readiness, external backup coverage or drills.
-Do not activate before Hive enrollment. Keep intake off during setup.
+Only the designated admin can upload post photos and covers. Keep intake
+off during setup. Both options require protected storage, reporting readiness,
+external backup coverage, drills and approval for the selected policy.
+
+- `founder_rekognition`: no Hive account or calls. AWS [moderation labels](https://docs.aws.amazon.com/rekognition/latest/dg/moderation-api.html)
+  are **not** matching against known abuse material. The audit records
+  `child_safety_decision: not_run`, never a match clearance. Only a complete
+  Rekognition result with no policy flag can qualify for automatic release.
+- `founder`: requires Hive Combined enrollment and clearance from both
+  services. Missing credentials or an outage never select the other mode.
+  To add Hive later, resolve holds, drain jobs, pause intake, expire upload
+  targets and reconcile pending assets before switching all nodes together.
+  Repeat staging drills with both providers. Queued photos cannot switch modes.
 
 1. Verify the intended account in the production Rails console. Replace
    `examplecreator` with the current handle; use the **user ID**, not the
@@ -167,7 +177,8 @@ Do not activate before Hive enrollment. Keep intake off during setup.
 
    ```dotenv
    MEDIA_UPLOADS_ENABLED=false
-   CHILD_SAFETY_PROVIDER=founder
+   CHILD_SAFETY_PROVIDER=founder_rekognition
+   MEDIA_MODERATION=rekognition
    CHILD_SAFETY_FOUNDER_ID=<user-id>
    CHILD_SAFETY_ADMIN_IDS=<same-user-id>
    ```
@@ -184,10 +195,14 @@ Do not activate before Hive enrollment. Keep intake off during setup.
    bin/rails runner deploy/creator-media/check_safety.rb examplecreator
    ```
 
-   Confirm the selected policy is automatic only after both checks pass.
-   Follow the hybrid testing and activation procedure below. Global intake
-   must remain disabled. Only the selected creator's intake changes on launch.
-4. An ordinary flag from either provider stays private. The founder cannot
+   Confirm preflight reports the intended checks, including "no Hive matching"
+   for `founder_rekognition`. In staging, test a post and a cover, a flag,
+   a provider failure, an incomplete result and an unauthorized second creator.
+   Both grants must be present at upload and release for automatic approval.
+   Failures and incomplete results must never release files. Only after
+   sign-off, follow the Phase 1 activation and rollback steps without changing
+   the selected mode. Global intake must remain disabled.
+4. An ordinary flag stays private. The founder cannot
    preview or decide their own review. With zero independent reviewers,
    monitor the pending count in preflight and pause intake if holds cannot
    be resolved within the retention window. To enable review, append a

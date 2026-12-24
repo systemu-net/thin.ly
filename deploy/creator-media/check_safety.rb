@@ -26,9 +26,16 @@ if (mode = ChildSafety.pilot_mode)
     profile = MediaStorage.pilot_profile(user)
     missing << "eligible pilot creator" unless profile
     puts "Selected creator intake: #{MediaStorage.photo_uploads_enabled?(user) ? 'enabled' : 'disabled'}"
-    automatic = ChildSafety::SCREENED_PILOT_MODES.include?(mode) && profile&.feature?(:photo_auto_approval)
+    automatic = ChildSafety::AUTO_PILOT_MODES.include?(mode) && profile&.feature?(:photo_auto_approval)
     missing << "founder photo_auto_approval grant" if ChildSafety.founder_pilot? && !automatic
-    puts "Selected creator policy: #{automatic ? 'auto-approve after both checks pass' : 'manual review'}" if profile
+    policy = if !automatic
+      "manual review"
+    elsif mode == ChildSafety::REKOGNITION_ONLY
+      "auto-approve after Rekognition passes (no Hive matching)"
+    else
+      "auto-approve after both checks pass"
+    end
+    puts "Selected creator policy: #{policy}" if profile
   end
 elsif ARGV.first.present?
   missing << "pilot mode for creator-specific check"

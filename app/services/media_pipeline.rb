@@ -69,7 +69,9 @@ class MediaPipeline
         incident = MediaSafetyCase.open!(asset, safety)
         incident.respond!(storage: storage, source: source)
         return MediaAsset.find_by(id: asset.id)
-      when :clear, :hold, :manual_review
+      when :clear, :hold, :manual_review, :not_run
+        raise ChildSafety::Unavailable, "Unexpected photo check for policy" unless asset.valid_safety_decision?(safety.to_s)
+
         if Rails.env.production? && !moderation.is_a?(MediaModeration::Rekognition)
           raise ChildSafety::Unavailable, "Rekognition required"
         end
@@ -81,7 +83,7 @@ class MediaPipeline
           audit.merge!(asset.moderation.slice("review_mode", "auto_eligible"))
           audit.merge!("rekognition_decision" => decision.to_s, "child_safety_decision" => safety.to_s)
         end
-        decision = :hold unless safety == :clear && !asset.manual_review?
+        decision = :hold if safety == :hold || asset.manual_review?
       else
         raise ChildSafety::Unavailable, "Invalid photo check"
       end
@@ -106,7 +108,7 @@ class MediaPipeline
       asset.with_lock do
         raise ChildSafety::Unavailable, "Photo processing paused" unless asset.processing_allowed?
 
-        if asset.screened_pilot?
+        if asset.auto_pilot?
           trusted = asset.trusted_for_release?
           decision = :hold unless trusted
           audit["auto_approved"] = decision == :ok

@@ -111,7 +111,7 @@ class MediaAsset < ApplicationRecord
   def ready? = status == "ready"
   def held? = status == "held"
   def pilot? = moderation["review_mode"].present?
-  def screened_pilot? = ChildSafety::SCREENED_PILOT_MODES.include?(moderation["review_mode"])
+  def auto_pilot? = ChildSafety::AUTO_PILOT_MODES.include?(moderation["review_mode"])
   def manual_review? = moderation["review_mode"] == "manual_review"
   def private? = visibility == "private"
   # The wide photo across the top of a creator's page (Profile#cover_media_asset).
@@ -123,10 +123,20 @@ class MediaAsset < ApplicationRecord
     moderation["review_mode"] == ChildSafety.pilot_mode && MediaStorage.photo_uploads_enabled?(user)
   end
 
+  # A skipped match check is valid only for a photo admitted under that policy.
+  def valid_safety_decision?(decision)
+    case moderation["review_mode"]
+    when ChildSafety::REKOGNITION_ONLY then decision == "not_run"
+    when "manual_review" then decision == "manual_review"
+    when nil, *ChildSafety::HIVE_PILOT_MODES then %w[clear hold].include?(decision)
+    else false
+    end
+  end
+
   # Called under the asset lock just before placement. Serialize with grant
   # changes, without holding the creator's row during either provider call.
   def trusted_for_release?
-    return false unless screened_pilot? && moderation["auto_eligible"] == true
+    return false unless auto_pilot? && moderation["auto_eligible"] == true
 
     MediaStorage.pilot_profile(user, lock: true)&.feature?(:photo_auto_approval)
   end
@@ -185,7 +195,7 @@ class MediaAsset < ApplicationRecord
       case decision
       when "allow"
         next false if pilot? && (!processing_allowed? || !%w[ok hold].include?(moderation["rekognition_decision"]))
-        next false if screened_pilot? && !%w[clear hold].include?(moderation["child_safety_decision"])
+        next false if pilot? && !valid_safety_decision?(moderation["child_safety_decision"])
 
         update!(status: "ready", moderation: audit.merge("decision" => "allowed"))
         place_variants!(visibility)
@@ -260,7 +270,7 @@ class MediaAsset < ApplicationRecord
   def record_pilot_policy
     moderation["review_mode"] = ChildSafety.pilot_mode
     # Trust granted later must not promote an earlier upload.
-    moderation["auto_eligible"] = MediaStorage.pilot_profile(user)&.feature?(:photo_auto_approval) == true if screened_pilot?
+    moderation["auto_eligible"] = MediaStorage.pilot_profile(user)&.feature?(:photo_auto_approval) == true if auto_pilot?
   end
 
   def queue_approved_original

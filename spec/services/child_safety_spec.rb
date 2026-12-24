@@ -99,7 +99,7 @@ RSpec.describe ChildSafety do
         ENV.delete("CHILD_SAFETY_EMAIL")
       end
 
-      it "allows one named administrator only in founder mode and still requires both checks and the vault" do
+      it "still requires both checks and the vault for the original founder mode" do
         expect(MediaStorage.photo_uploads_enabled?(primary)).to be(true)
         expect(MediaStorage.photo_uploads_enabled?).to be(false)
         %w[CHILD_SAFETY_ADMIN_IDS CHILD_SAFETY_FOUNDER_ID HIVE_CSA_PROJECT_ID HIVE_CSA_API_KEY
@@ -116,6 +116,29 @@ RSpec.describe ChildSafety do
           ENV["CHILD_SAFETY_PROVIDER"] = mode
           expect(described_class.blockers).to contain_exactly("CHILD_SAFETY_ADMIN_IDS")
         end
+      end
+
+      it "skips Hive only by explicit choice and keeps the founder gate, alerts and safety requirements" do
+        ENV["CHILD_SAFETY_PROVIDER"] = "founder_rekognition"
+        expect(ChildSafety::HiveCombined).not_to receive(:new)
+        expect(described_class.check("unused")).to eq(:not_run)
+        ENV.delete("HIVE_CSA_API_KEY")
+        ENV.delete("HIVE_CSA_PROJECT_ID")
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(true)
+        expect(MediaStorage.photo_uploads_enabled?).to be(false)
+        expect(ReportMailer.with(case_id: 7).media_alert.to).to eq([ primary.email ])
+        %w[CHILD_SAFETY_ADMIN_IDS CHILD_SAFETY_FOUNDER_ID MEDIA_REGION MEDIA_BUCKET
+           CHILD_SAFETY_BUCKET CHILD_SAFETY_KMS_KEY_ARN CHILD_SAFETY_RUNBOOK_APPROVED
+           MEDIA_UPLOADS_ENABLED].each do |key|
+          value = ENV.delete(key)
+          expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false), "missing #{key}"
+          ENV[key] = value
+        end
+        ENV["MEDIA_MODERATION"] = "off"
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
+        ENV["MEDIA_MODERATION"] = "rekognition"
+        primary.update!(role: "member")
+        expect(MediaStorage.photo_uploads_enabled?(primary)).to be(false)
       end
 
       it "rejects ambiguous or unlisted founder IDs and rechecks admin status even with a configured pager" do
@@ -158,6 +181,11 @@ RSpec.describe ChildSafety do
           text.include?("Independent reviewers: 0") && text.include?("Selected creator intake: disabled") &&
             text.include?("auto-approve after both checks pass") && !text.include?(primary.email)
         }).to_stdout
+
+        ENV["CHILD_SAFETY_PROVIDER"] = "founder_rekognition"
+        ENV.delete("HIVE_CSA_API_KEY")
+        ENV.delete("HIVE_CSA_PROJECT_ID")
+        expect { load preflight }.to output(/auto-approve after Rekognition passes \(no Hive matching\)/).to_stdout
 
         ARGV << backup.profile.handle
         expect { load preflight }.to raise_error(SystemExit, /eligible pilot creator/)

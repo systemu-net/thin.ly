@@ -3,9 +3,11 @@
 module ChildSafety
   class Unavailable < StandardError; end
   Signal = Data.define(:kind, :reference)
-  SCREENED_PILOT_MODES = %w[hybrid founder].freeze
-  PILOT_MODES = (SCREENED_PILOT_MODES + %w[manual_review]).freeze
-  HIVE_MODES = (SCREENED_PILOT_MODES + %w[hive_combined]).freeze
+  REKOGNITION_ONLY = "founder_rekognition".freeze
+  HIVE_PILOT_MODES = %w[hybrid founder].freeze
+  HIVE_MODES = (HIVE_PILOT_MODES + %w[hive_combined]).freeze
+  AUTO_PILOT_MODES = (HIVE_PILOT_MODES + [ REKOGNITION_ONLY ]).freeze
+  PILOT_MODES = (AUTO_PILOT_MODES + %w[manual_review]).freeze
   ADMIN_ID = /\A[1-9]\d{0,17}\z/
 
   module_function
@@ -20,7 +22,7 @@ module ChildSafety
   end
 
   def founder_pilot?
-    pilot_mode == "founder"
+    [ "founder", REKOGNITION_ONLY ].include?(pilot_mode)
   end
 
   # Never infer the uploader from the order or size of the responder list.
@@ -52,7 +54,7 @@ module ChildSafety
     if HIVE_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"])
       missing << "HIVE_CSA_PROJECT_ID" unless ENV["HIVE_CSA_PROJECT_ID"].to_s.match?(/\A[\w-]+\z/)
       missing << "HIVE_CSA_API_KEY" if ENV["HIVE_CSA_API_KEY"].blank?
-    elsif ENV["CHILD_SAFETY_PROVIDER"] != "manual_review"
+    elsif ![ "manual_review", REKOGNITION_ONLY ].include?(ENV["CHILD_SAFETY_PROVIDER"])
       missing << "CHILD_SAFETY_PROVIDER"
     end
     missing << "MEDIA_REGION" if PILOT_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"]) && ENV["MEDIA_REGION"] != "us-east-1"
@@ -73,6 +75,8 @@ module ChildSafety
   def check(path)
     return :clear unless Rails.env.production?
     return :manual_review if manual_review?
+    # An explicit pilot policy, never a fallback for an unavailable Hive check.
+    return :not_run if pilot_mode == REKOGNITION_ONLY
     raise Unavailable, "Unknown photo check" unless HIVE_MODES.include?(ENV["CHILD_SAFETY_PROVIDER"])
 
     HiveCombined.new.check(path)
