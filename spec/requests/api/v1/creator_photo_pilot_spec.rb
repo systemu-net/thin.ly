@@ -367,6 +367,66 @@ RSpec.describe "Creator photo pilot", type: :request do
 
     include_examples "creator access without grants"
 
+    describe "video moderation" do
+      let(:clip_bytes) { "local MP4 fixture" }
+      let(:clip) do
+        post "/api/v1/media", params: { content_type: "video/mp4", byte_size: clip_bytes.bytesize }, headers: auth_headers(creator), as: :json
+        expect(response.status).to eq(201)
+        asset = MediaAsset.find(response.parsed_body.dig("media", "id"))
+        storage.write(asset.upload_key, clip_bytes)
+        post "/api/v1/media/#{asset.id}/complete", headers: auth_headers(creator)
+        expect(response.status).to eq(202)
+        asset.reload
+      end
+
+      before do
+        skip "ImageMagick unavailable" unless PhotoFixtures.imagemagick?
+        ENV["MEDIA_VIDEO_UPLOADS_ENABLED"] = "true"
+        poster = PhotoFixtures.make(dir.join("sample.png"), "-size", "320x200", "xc:gray")
+        allow(VideoTranscoder).to receive(:new) do |source, _dir|
+          playback = { "path" => source, "width" => 320, "height" => 200, "duration_ms" => 4000 }
+          instance_double(VideoTranscoder, call: [ playback, [ poster, poster ] ])
+        end
+      end
+
+      it "holds even clean videos for an independent review and keeps approved drafts private" do
+        expect(MediaStorage.video_uploads_enabled?(reviewer)).to be(false)
+        expect(clip).to be_held
+        expect(clip.moderation).to include("sampled_frames" => 2, "rekognition_decision" => "ok", "auto_approved" => false)
+        expect(clip.api_json[:urls]).to be_empty
+        expect(storage.head(clip.upload_key)).to be_present
+        get queue, headers: auth_headers(reviewer)
+        expect(response.parsed_body["photos"].sole).to include("kind" => "video", "preview" => nil)
+        post "/api/v1/posts", params: { photo_ids: [ clip.id ], status: "published" }, headers: auth_headers(creator), as: :json
+        expect(response.status).to eq(422)
+        post "/api/v1/posts", params: { photo_ids: [ clip.id ], status: "draft" }, headers: auth_headers(creator), as: :json
+        expect(response.status).to eq(201)
+        decide(clip, "allow")
+        expect(response.status).to eq(409)
+        expect(preview(clip, as: backup)).to be_nil
+        data = preview(clip)
+        expect(data["preview"]).to include("/private/", "playback.mp4?sig=")
+        decide(clip, "allow", token: data.fetch("review_token"))
+        expect(clip.reload).to be_ready
+        expect(clip.url("playback")).to include("/private/", "?sig=")
+        expect(storage.head(clip.upload_key)).to be_nil
+      end
+
+      it "keeps later flags and preserves the original on escalation" do
+        client.stub_responses(:detect_moderation_labels,
+          { moderation_model_version: "7.0", moderation_labels: [] },
+          { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] })
+        expect(clip.moderation["rekognition_decision"]).to eq("hold")
+        expect(clip.moderation["labels"].pluck("name")).to eq([ "Violence" ])
+        vault = instance_double(ChildSafety::Vault)
+        allow(ChildSafety::Vault).to receive(:new).and_return(vault)
+        expect(vault).to receive(:preserve!) { |_, path| expect(File.binread(path)).to eq(clip_bytes) }
+        decide(clip, "escalate")
+        expect(MediaSafetyCase.sole.preserved_at).to be_present
+        expect(clip.reload.variants).to be_empty
+      end
+    end
+
     it "keeps the reviewer text-only even with old grants, API access or a previously uploaded file" do
       make_poster(reviewer, handle: "soleadmin").enable_feature!(:photo_uploads)
       reviewer.profile.enable_feature!(:photo_auto_approval)

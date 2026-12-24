@@ -15,6 +15,7 @@ module PostPresenter
     {
       code: post.code,
       photos_count: post.photos_count,
+      video_duration_ms: photo&.duration_ms,
       text_preview: (post.caption&.squish&.truncate(180) unless photo || locked),
       public_preview: locked ? post.public_preview : nil,
       pinned: post.pinned?,
@@ -116,6 +117,7 @@ module PostPresenter
       at: (post.scheduled? ? post.scheduled_at : post.published_at)&.iso8601,
       caption: post.caption,
       photos_count: post.photos_count,
+      video_duration_ms: photo&.duration_ms,
       members_only: post.members_only?,
       pinned: post.pinned?,
       url: post.code && post.page_url,
@@ -132,6 +134,9 @@ module PostPresenter
   def photo_json(post, photo, index)
     {
       id: photo.id,
+      kind: photo.kind,
+      video_url: photo.video? ? photo.url("playback") : nil,
+      duration_ms: photo.duration_ms,
       width: photo.width,
       height: photo.height,
       src: photo.url("w1080") || photo.url("w640") || photo.url("w320"),
@@ -147,6 +152,8 @@ module PostPresenter
   # Every photo says something to someone who can't see it: the creator's
   # words, or until those arrive, which photo of whose post it is.
   def alt_for(post, photo, index)
+    return photo.alt_text.presence || "Video by @#{post.profile.handle}" if photo.video?
+
     photo.alt_text.presence ||
       "Photo #{index + 1} of #{[ post.photos_count, 1 ].max} by @#{post.profile.handle}"
   end
@@ -162,28 +169,34 @@ module PostPresenter
     }
   end
 
-  # Views, link clicks, supporters and money, per post, in four queries for a
+  # Views, link clicks, supporters and money, per post, in three queries for a
   # whole page of posts.
   def stats_for(posts)
     ids = posts.map(&:id)
     return {} if ids.empty?
 
-    views = PostDailyStat.where(post_id: ids).group(:post_id).sum(:views)
-    uniques = PostDailyStat.where(post_id: ids).group(:post_id).sum(:unique_viewers)
+    totals = PostDailyStat.where(post_id: ids).group(:post_id)
+      .pluck(:post_id, Arel.sql("SUM(views)"), Arel.sql("SUM(unique_viewers)"), Arel.sql("SUM(video_plays)"), Arel.sql("SUM(video_completions)"))
+      .index_by(&:first)
     paid = Support.paid.where(post_id: ids)
     supporters = paid.group(:post_id).count
     revenue = paid.group(:post_id).sum(:amount_cents)
     posts.to_h do |post|
-      [ post.id, {
-        views: views[post.id].to_i,
-        unique_viewers: uniques[post.id].to_i,
+      _, views, uniques, plays, completions = totals[post.id]
+      stats = {
+        views: views.to_i,
+        unique_viewers: uniques.to_i,
         clicks: post.link&.clicks_count.to_i,
         supporters: supporters[post.id].to_i,
         revenue_cents: revenue[post.id].to_i,
         likes: post.likes_count,
         comments: post.comments_count,
         saves: post.saves_count
-      } ]
+      }
+      if plays.to_i.positive? || post.photos.first&.video?
+        stats.merge!(video_plays: plays.to_i, video_completions: completions.to_i)
+      end
+      [ post.id, stats ]
     end
   end
 

@@ -30,28 +30,36 @@ module Api
 
         content_type = params[:content_type].to_s.downcase
         byte_size = params[:byte_size].to_i
-        unless MediaAsset::IMAGE_TYPES.key?(content_type)
+        video = content_type == MediaAsset::VIDEO_TYPE
+        return video_disabled if video && !MediaStorage.video_uploads_enabled?(current_user)
+        if video && !RequestThrottle.allow?("media:video:#{current_user.id}", limit: 10, period: 1.hour.to_i)
+          return render json: { error: "You can upload up to 10 videos an hour." }, status: :too_many_requests
+        end
+        unless video || MediaAsset::IMAGE_TYPES.key?(content_type)
           return render json: { error: "Photos can be JPEG, PNG, WebP, GIF or HEIC." }, status: :unprocessable_content
         end
-        if byte_size > MediaAsset::MAX_IMAGE_BYTES
-          return render json: { error: "Photos can be up to #{MediaAsset::MAX_IMAGE_BYTES / 1.megabyte} MB." }, status: :content_too_large
+        limit = video ? MediaAsset::MAX_VIDEO_BYTES : MediaAsset::MAX_IMAGE_BYTES
+        if byte_size > limit
+          return render json: { error: "#{video ? 'Videos' : 'Photos'} can be up to #{limit / 1.megabyte} MB." }, status: :content_too_large
         end
         return render json: { error: "That file is empty." }, status: :unprocessable_content unless byte_size.positive?
 
-        asset = current_user.media_assets.create!(content_type: content_type, byte_size: byte_size)
+        asset = current_user.media_assets.create!(content_type: content_type, byte_size: byte_size,
+          kind: video ? "video" : "image", visibility: video ? "private" : "public")
         render json: { media: asset.api_json, upload: MediaStorage.backend.upload_target(asset.upload_key, content_type: content_type, byte_size: byte_size) },
                status: :created
       end
 
       # Safe to call twice: once the photo is on its way, this only reports it.
       def complete
+        return video_disabled if @asset.video? && !MediaStorage.video_uploads_enabled?(current_user)
         return render json: { media: @asset.api_json } unless @asset.status == "uploading"
 
         arrived = MediaStorage.backend.head(@asset.upload_key)
         return render json: { error: "The photo didn't arrive. Try again." }, status: :unprocessable_content unless arrived
 
-        if arrived[:byte_size] > MediaAsset::MAX_IMAGE_BYTES
-          @asset.update!(status: "failed", error: "Photos can be up to #{MediaAsset::MAX_IMAGE_BYTES / 1.megabyte} MB.")
+        if arrived[:byte_size] > @asset.size_limit || (@asset.video? && arrived[:byte_size] != @asset.byte_size)
+          @asset.update!(status: "failed", error: "Invalid file size. Try uploading again.")
           MediaStorage.backend.delete(@asset.upload_key)
           return render json: { media: @asset.api_json }, status: :content_too_large
         end
@@ -61,7 +69,11 @@ module Api
 
           @asset.update!(status: "uploaded", uploaded_at: Time.current, byte_size: arrived[:byte_size])
         end
-        MediaProcessJob.perform_later(@asset.id)
+        if @asset.video? && Rails.env.production?
+          MediaProcessJob.set(queue: :video).perform_later(@asset.id)
+        else
+          MediaProcessJob.perform_later(@asset.id)
+        end
         render json: { media: @asset.reload.api_json }, status: :accepted
       end
 
@@ -108,14 +120,19 @@ module Api
         return head :forbidden unless claims
         return head :unsupported_media_type unless request.media_type == claims["content_type"]
 
-        data = request.body.read(MediaAsset::MAX_IMAGE_BYTES + 1).to_s
-        return head :content_too_large if data.bytesize > MediaAsset::MAX_IMAGE_BYTES
+        limit = claims["content_type"] == MediaAsset::VIDEO_TYPE ? MediaAsset::MAX_VIDEO_BYTES : MediaAsset::MAX_IMAGE_BYTES
+        data = request.body.read(limit + 1).to_s
+        return head :content_too_large if data.bytesize > limit
 
         MediaStorage.backend.write(claims["key"], data)
         head :ok
       end
 
       private
+
+      def video_disabled
+        render json: { error: "Video uploads are unavailable." }, status: :service_unavailable
+      end
 
       # A photo from a link: fetched by the server (https, public addresses
       # only), then made ready in the background like an upload.

@@ -1268,8 +1268,12 @@ reconciled nightly by a job.
 
 ## 9. Photos and videos: upload, process, deliver
 
+**Native video implementation:** see [video posts](VIDEO_POSTS.md) for the current
+limits, FFmpeg worker, production switch, review rules and deployment checks.
+HLS and managed transcoding below remain future options.
+
 1. **Upload.** The browser calls `POST /api/v1/media`; the S3 signature binds file size, type and the write-once condition.
-   - Allowed types: JPEG, PNG, WebP, GIF, HEIC. Limits: 25 MB per photo, 500 MB per video.
+   - Allowed types: JPEG, PNG, WebP, GIF, HEIC and MP4. Limits: 25 MB per photo, 100 MB per video.
    - The file goes **straight to S3** at a private key, `media/uploads/<token>`.
    - Then `POST /api/v1/media/:id/complete` queues processing.
 2. **Process.** `MediaProcessJob` runs in Sidekiq with ImageMagick via MiniMagick:

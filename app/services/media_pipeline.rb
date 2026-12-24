@@ -53,42 +53,63 @@ class MediaPipeline
     Dir.mktmpdir("media") do |dir|
       source = File.join(dir, "source")
       storage.download(asset.upload_key, to: source)
-      reader = self.class.sniff(source)
-      raise Unreadable, "This file isn't a photo we can read. Try a JPEG, PNG, WebP or HEIC." unless reader
+      if asset.video?
+        playback, samples = VideoTranscoder.new(source, dir).call
+        frames = samples.map.with_index do |sample, i|
+          path = File.join(dir, "sample#{i}.webp")
+          make_master(sample, "png", path)
+          path
+        end
+        master = frames[frames.size / 4]
+      else
+        reader = self.class.sniff(source)
+        raise Unreadable, "This file isn't a photo we can read. Try a JPEG, PNG, WebP or HEIC." unless reader
 
-      master = File.join(dir, "master.webp")
-      make_master(source, reader, master)
+        master = File.join(dir, "master.webp")
+        make_master(source, reader, master)
+        frames = [ master ]
+      end
       width, height = dimensions(master)
 
       if Rails.env.production? && [ width, height ].min < 100
         raise Unreadable, "Use a photo at least 100 pixels wide and tall."
       end
-      safety = ChildSafety.check(master)
-      case safety
-      when ChildSafety::Signal
-        incident = MediaSafetyCase.open!(asset, safety)
-        incident.respond!(storage: storage, source: source)
-        return MediaAsset.find_by(id: asset.id)
-      when :clear, :hold, :manual_review, :not_run
+      results = frames.map do |frame|
+        safety = ChildSafety.check(frame)
+        if safety.is_a?(ChildSafety::Signal)
+          incident = MediaSafetyCase.open!(asset, safety)
+          incident.respond!(storage: storage, source: source)
+          return MediaAsset.find_by(id: asset.id)
+        end
+        raise ChildSafety::Unavailable, "Invalid photo check" unless %i[clear hold manual_review not_run].include?(safety)
         raise ChildSafety::Unavailable, "Unexpected photo check for policy" unless asset.valid_safety_decision?(safety.to_s)
-
         if Rails.env.production? && !moderation.is_a?(MediaModeration::Rekognition)
           raise ChildSafety::Unavailable, "Rekognition required"
         end
-        decision, labels = verdict_of(moderation.check(master))
+        decision, labels = verdict_of(moderation.check(frame))
         raise ChildSafety::Unavailable, "Invalid moderation result" unless %i[ok hold].include?(decision)
 
-        audit = { "labels" => labels, "by" => moderation.class.name&.demodulize, "at" => Time.current.iso8601 }.compact
-        if asset.pilot?
-          audit.merge!(asset.moderation.slice("review_mode", "auto_eligible", "launch_reviewer_id"))
-          audit.merge!("rekognition_decision" => decision.to_s, "child_safety_decision" => safety.to_s)
-        end
-        decision = :hold if safety == :hold || asset.manual_review?
-      else
-        raise ChildSafety::Unavailable, "Invalid photo check"
+        [ safety, decision, labels ]
       end
+      safety = results.any? { |s,| s == :hold } ? :hold : results.first.first
+      decision = results.any? { |_, d,| d == :hold } ? :hold : :ok
+      labels = if asset.video?
+        results.flat_map { |_, _, list| Array(list) }.group_by { |label| label["name"] }
+          .values.map { |group| group.max_by { |label| label["confidence"] } }
+      else
+        results.first.last
+      end
+      audit = { "labels" => labels, "by" => moderation.class.name&.demodulize, "at" => Time.current.iso8601 }.compact
+      audit["sampled_frames"] = frames.size if asset.video?
+      if asset.pilot?
+        audit.merge!(asset.moderation.slice("review_mode", "auto_eligible", "launch_reviewer_id"))
+        audit.merge!("rekognition_decision" => decision.to_s, "child_safety_decision" => safety.to_s)
+      end
+      # Frame checks cannot clear the soundtrack or the gaps between samples.
+      decision = :hold if safety == :hold || asset.manual_review? || (asset.video? && Rails.env.production?)
 
       variants = { "master" => { "path" => master, "width" => width, "height" => height } }
+      variants["playback"] = playback if playback
       MediaAsset::WIDTHS.each do |target|
         next if target > width && target != MediaAsset::WIDTHS.first
 
@@ -268,8 +289,9 @@ class MediaPipeline
     cache = held ? "private, no-store" : (restricted ? CACHE_PRIVATE : CACHE_FOREVER)
     variants.to_h do |name, file|
       key = asset.variant_key(name, prefix: restricted ? "private" : "public")
-      storage.upload(key, file["path"], content_type: "image/webp", cache_control: cache)
-      [ name, { "key" => key, "width" => file["width"], "height" => file["height"], "bytes" => File.size(file["path"]) } ]
+      type = name == "playback" ? MediaAsset::VIDEO_TYPE : "image/webp"
+      storage.upload(key, file["path"], content_type: type, cache_control: cache)
+      [ name, file.except("path").merge("key" => key, "bytes" => File.size(file["path"])) ]
     end
   end
 end

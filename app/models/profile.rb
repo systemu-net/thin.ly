@@ -317,6 +317,7 @@ class Profile < ApplicationRecord
     asset = cover_media_asset
     return if asset.nil?
 
+    errors.add(:base, "Choose a photo for your cover.") if asset.video?
     errors.add(:base, "That photo isn't yours.") if asset.user_id != user_id
     errors.add(:base, "That photo is in a post. Upload it again for your cover.") if asset.post_id.present?
     errors.add(:base, "That photo is for members only.") if asset.private?

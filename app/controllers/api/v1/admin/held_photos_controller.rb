@@ -22,7 +22,7 @@ module Api
 
         def show
           data = present(@photo, reveal: true)
-          if @photo.pilot? && data[:preview]
+          if (@photo.pilot? || @photo.video?) && data[:preview]
             data[:review_token] = @photo.signed_id(purpose: review_purpose, expires_in: 5.minutes)
             Rails.logger.info("[HeldPhotos] reviewer=#{current_user.id} preview=#{@photo.id}")
           end
@@ -35,7 +35,7 @@ module Api
           unless %w[allow remove].include?(decision) || (decision == "escalate" && photo.pilot?)
             return render json: { error: "Invalid photo decision." }, status: :unprocessable_content
           end
-          if photo.pilot? && decision == "allow" &&
+          if (photo.pilot? || photo.video?) && decision == "allow" &&
               MediaAsset.find_signed(params[:review_token].to_s, purpose: review_purpose) != photo
             return render json: { error: "Open the photo again before approving it." }, status: :conflict
           end
@@ -73,13 +73,16 @@ module Api
 
         def present(photo, reveal: false)
           profile = photo.user.profile
-          preview = if photo.pilot?
+          preview = if photo.video?
+            photo.variants.dig("playback", "key") if reveal
+          elsif photo.pilot?
             photo.variants.dig("master", "key") if reveal
           else
             photo.variants.dig("w640", "key") || photo.variants.dig("w320", "key")
           end
           {
             id: photo.id,
+            kind: photo.kind,
             status: photo.status,
             manual_review: photo.pilot?,
             flagged: photo.moderation["rekognition_decision"] == "hold" || photo.moderation["child_safety_decision"] == "hold",

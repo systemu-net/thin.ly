@@ -34,6 +34,13 @@ module MediaStorage
     !ChildSafety.pilot_mode || pilot_creator?(user)
   end
 
+  # Production clips require a review queue with original preservation and escalation.
+  def video_uploads_enabled?(user = nil)
+    return false if Rails.env.production? && !(ENV["MEDIA_VIDEO_UPLOADS_ENABLED"] == "true" && ChildSafety.pilot_mode.present?)
+
+    photo_uploads_enabled?(user)
+  end
+
   # Operator status only. Admission must also check the individual creator.
   def photo_intake_open?
     return false unless configured?
@@ -82,7 +89,7 @@ module MediaStorage
     end
   end
 
-  KEY_FORMAT = %r{\Amedia/(uploads|public|private)/[a-z0-9]+(/[a-z0-9]+\.webp)?\z}
+  KEY_FORMAT = %r{\Amedia/(uploads|public|private)/[a-z0-9]+(/([a-z0-9]+\.webp|playback\.mp4))?\z}
 
   def valid_key?(key) = KEY_FORMAT.match?(key.to_s)
 
@@ -147,7 +154,7 @@ module MediaStorage
     # photo moving from public to private must not stay cacheable).
     def copy(from, to, cache_control:)
       client.copy_object(bucket: bucket, copy_source: "#{bucket}/#{from}", key: to, metadata_directive: "REPLACE",
-                         content_type: "image/webp", cache_control: cache_control)
+                         content_type: to.end_with?(".mp4") ? MediaAsset::VIDEO_TYPE : "image/webp", cache_control: cache_control)
     end
 
     # Public sizes are cached at the edge for a year. When a photo stops being

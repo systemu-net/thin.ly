@@ -182,7 +182,7 @@ module Api
       # The creator's own photos, in the order asked for.
       def own_photos
         ids = Array(params[:photo_ids]).map(&:to_i).uniq.first(Post::MAX_PHOTOS)
-        found = current_user.media_assets.where(id: ids).index_by(&:id)
+        found = current_user.media_assets.where(kind: "image", id: ids).index_by(&:id)
         ids.filter_map { |id| found[id] }
       end
 

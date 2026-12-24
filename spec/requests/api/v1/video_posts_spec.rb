@@ -1,0 +1,148 @@
+require "rails_helper"
+
+RSpec.describe "Native videos", type: :request do
+  let(:profile) { make_poster }
+  let(:creator) { profile.user }
+  let(:headers) { { "Authorization" => "Bearer #{ApiKey.generate!(user: creator, name: 'clips').plaintext}" } }
+  let(:dir) { Pathname(Dir.mktmpdir("videos")) }
+
+  before do
+    stub_link_jobs
+    MediaStorage.backend = MediaStorage::Local.new(dir)
+    allow(MediaProcessJob).to receive(:perform_later)
+  end
+
+  after do
+    MediaStorage.backend = nil
+    FileUtils.rm_rf(dir)
+  end
+
+  def upload(bytes)
+    post "/api/v1/media", params: { content_type: "video/mp4", byte_size: bytes.bytesize }, headers: headers, as: :json
+    expect(response).to have_http_status(:created)
+    expect(json["media"]).to include("kind" => "video", "visibility" => "private", "urls" => {})
+    id = json.dig("media", "id")
+    put json.dig("upload", "url"), params: bytes, headers: { "CONTENT_TYPE" => "video/mp4" }
+    expect(response).to have_http_status(:ok)
+    post "/api/v1/media/#{id}/complete", headers: headers
+    expect(response).to have_http_status(:accepted)
+    MediaAsset.find(id)
+  end
+
+  it "streams private local playback only with a valid signature and handles seeking" do
+    key = "media/private/abc123/playback.mp4"
+    store = MediaStorage.backend
+    store.write(key, "0123456789")
+    url = store.private_url(key, expires_in: 5.minutes)
+    get url.split("?").first, headers: { "Range" => "bytes=0-1" }
+    expect(response.status).to eq(403)
+    get url
+    expect(response.status).to eq(200)
+    expect(response.body).to eq("0123456789")
+    expect(response.media_type).to eq("video/mp4")
+    get url, headers: { "Range" => "bytes=2-5" }
+    expect(response.status).to eq(206)
+    expect(response.headers["Cache-Control"]).to include("no-store")
+    expect(response.headers["Content-Range"]).to eq("bytes 2-5/10")
+    expect(response.body).to eq("2345")
+    get url, headers: { "Range" => "bytes=99-100" }
+    expect(response.status).to eq(416)
+    expect(response.headers["Content-Range"]).to eq("bytes */10")
+  end
+
+  it "rejects oversized or disabled uploads before signing a PUT" do
+    post "/api/v1/media", params: { content_type: "video/mp4", byte_size: 101.megabytes }, headers: headers, as: :json
+    expect(response.status).to eq(413)
+    allow(MediaStorage).to receive(:video_uploads_enabled?).and_return(false)
+    post "/api/v1/media", params: { content_type: "video/mp4", byte_size: 100 }, headers: headers, as: :json
+    expect(response.status).to eq(503)
+    expect(creator.media_assets).to be_empty
+  end
+
+  it "rejects a disguised file and does not publish broken media" do
+    clip = MediaPipeline.new(upload("not mp4")).call
+    expect(clip.status).to eq("failed")
+    expect(clip.api_json[:urls]).to eq({})
+  end
+
+  it "rejects overlong videos before encoding" do
+    service = VideoTranscoder.new(dir.join("source"), dir)
+    File.binwrite(dir.join("source"), "x" * 32)
+    metadata = { streams: [ { codec_type: "video", codec_name: "h264", width: 320, height: 200 } ],
+                 format: { duration: "90.1", tags: { major_brand: "isom" } } }
+    expect(service).to receive(:run).once.with("ffprobe", any_args).and_return(metadata.to_json)
+    expect { service.call }.to raise_error(MediaPipeline::Unreadable)
+  end
+
+  it "disallows mixed carousels and videos as covers" do
+    clip = ready_photo(creator, kind: "video", content_type: "video/mp4")
+    photo = ready_photo(creator)
+    post "/api/v1/posts", params: { photo_ids: [ clip.id, photo.id ], status: "draft" }, headers: headers, as: :json
+    expect(response.status).to eq(422)
+    expect(profile.update(cover_media_asset_id: clip.id)).to be(false)
+  end
+
+  it "counts playback separately from views without exposing a locked URL" do
+    item = publish_post(profile, photos: 0)
+    clip = ready_photo(creator, kind: "video", content_type: "video/mp4", post: item)
+    clip.update!(variants: clip.variants.merge("playback" => { "key" => clip.variant_key("playback"), "duration_ms" => 1234 }))
+    item.reload
+    path = "/api/v1/profiles/#{profile.handle}/posts/#{item.code}"
+    get path
+    expect(json.dig("post", "photos", 0, "video_url")).to end_with("playback.mp4")
+    with_fake_redis do
+      %w[complete play play complete complete play].each do |event|
+        post "#{path}/playback", params: { event: event, media_id: clip.id, playback_id: "a" * 32 },
+          headers: { "User-Agent" => "Mozilla/5.0" }, as: :json
+        expect(response.status).to eq(204)
+      end
+    end
+    expect(PostPresenter.stats_for([ item ])[item.id]).to include(views: 0, video_plays: 1, video_completions: 1)
+    allow(item).to receive(:members_only?).and_return(true)
+    locked = PostPresenter.full(item, profile: profile)
+    expect(locked[:photos].first[:src]).to be_nil
+    expect(locked.to_json).not_to include("playback.mp4")
+  end
+
+  if ENV["IRONVANE_VIDEO_DIR"]
+    clips = Dir.glob(File.join(ENV.fetch("IRONVANE_VIDEO_DIR"), "*.mp4")).sort
+    raise "No IronVane clips" if clips.empty?
+
+    clips.each do |path|
+      it "uploads, normalizes and streams #{File.basename(path)}" do
+        clip = upload(File.binread(path))
+        MediaProcessJob.perform_now(clip.id)
+        expect(clip.reload.status).to eq("ready"), clip.error
+        expect(clip.duration_ms).to be_between(1, 90_000)
+        expect(clip.moderation["sampled_frames"]).to be_positive
+        expect(clip.api_json[:urls].keys).to include("grid", "master", "playback")
+        playback = MediaStorage.backend.path_for(clip.variants.dig("playback", "key"))
+        streams = lambda do |file|
+          JSON.parse(IO.popen([ "ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "json", file.to_s ], &:read)).fetch("streams")
+        end
+        output = streams.call(playback)
+        expect(output.find { |s| s["codec_type"] == "video" }["codec_name"]).to eq("h264")
+        audio = streams.call(path).any? { |s| s["codec_type"] == "audio" }
+        expect(output.find { |s| s["codec_type"] == "audio" }&.fetch("codec_name")).to eq(audio ? "aac" : nil)
+        expect([ clip.width, clip.height ].max).to be <= 1280
+        get clip.url("playback"), headers: { "Range" => "bytes=0-15" }
+        expect(response.status).to eq(206)
+        expect(response.media_type).to eq("video/mp4")
+        expect(response.body.bytesize).to eq(16)
+        expect(response.body[4, 4]).to eq("ftyp")
+        get clip.url("playback").split("?").first
+        expect(response.status).to eq(403)
+        post "/api/v1/posts", params: { photo_ids: [ clip.id ], status: "published" }, headers: headers, as: :json
+        expect(response.status).to eq(201)
+        expect(clip.reload.url("playback")).to include("/public/")
+        profile.enable_feature!(:members)
+        patch "/api/v1/posts/#{clip.post_id}", params: { audience: "members" }, headers: headers, as: :json
+        expect(response.status).to eq(200)
+        expect(clip.reload.url("playback")).to include("/private/", "?sig=")
+        get "/api/v1/profiles/#{profile.handle}/posts/#{clip.post.code}"
+        expect(json.dig("post", "locked")).to be(true)
+        expect(response.body).not_to include("playback.mp4")
+      end
+    end
+  end
+end
