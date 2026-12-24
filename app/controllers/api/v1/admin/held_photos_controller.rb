@@ -51,7 +51,7 @@ module Api
 
         def require_admin
           response.headers["Cache-Control"] = "private, no-store"
-          head :not_found unless current_user.admin?
+          head :not_found if !current_user.admin? || (ChildSafety.creator_launch? && current_api_key)
         end
 
         def load_photo

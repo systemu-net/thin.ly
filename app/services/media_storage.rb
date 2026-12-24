@@ -29,11 +29,16 @@ module MediaStorage
   end
 
   def photo_uploads_enabled?(user = nil)
+    return false unless photo_intake_open?
+
+    !ChildSafety.pilot_mode || pilot_creator?(user)
+  end
+
+  # Operator status only. Admission must also check the individual creator.
+  def photo_intake_open?
     return false unless configured?
     return true unless Rails.env.production?
     return false unless ENV["MEDIA_UPLOADS_ENABLED"] == "true"
-
-    return false if ChildSafety.pilot_mode && !pilot_creator?(user)
 
     ChildSafety.blockers.empty?
   end
@@ -44,12 +49,21 @@ module MediaStorage
   def pilot_profile(user, lock: false)
     return unless user&.persisted?
     return if ChildSafety.founder_pilot? && user.id != ChildSafety.founder_id
+    if ChildSafety.creator_launch?
+      reviewer_id = ChildSafety.launch_reviewer_id
+      return if reviewer_id.nil? || user.id == reviewer_id
+    end
 
     creators = Profile.joins(:user).merge(User.creators)
     creators = creators.where(users: { role: "admin" }) if ChildSafety.founder_pilot?
     creators = creators.lock("FOR SHARE") if lock
     profile = Profile.uncached { creators.find_by(user_id: user.id) }
-    profile if profile&.feature?(:photo_uploads) && profile.posts_enabled?
+    profile if profile&.posts_enabled? && (ChildSafety.grant_free? || profile.feature?(:photo_uploads))
+  end
+
+  def auto_eligible?(user, lock: false)
+    profile = pilot_profile(user, lock: lock)
+    profile.present? && (ChildSafety.grant_free? || profile.feature?(:photo_auto_approval))
   end
 
   def build

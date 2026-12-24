@@ -15,7 +15,7 @@ RSpec.describe "Creator photo pilot", type: :request do
   let(:mode) { "manual_review" }
 
   before do
-    profile.enable_feature!(:photo_uploads)
+    profile.enable_feature!(:photo_uploads) unless %w[creators_rekognition creator_launch].include?(mode)
     stub_const("ENV", ENV.to_h.except("HIVE_CSA_PROJECT_ID", "HIVE_CSA_API_KEY").merge(
       "MEDIA_BUCKET" => "creator-store", "MEDIA_UPLOADS_ENABLED" => "true", "MEDIA_REGION" => "us-east-1",
       "MEDIA_MODERATION" => "rekognition", "CHILD_SAFETY_PROVIDER" => mode,
@@ -27,7 +27,7 @@ RSpec.describe "Creator photo pilot", type: :request do
     allow(MediaStorage).to receive(:backend).and_return(storage)
     allow(MediaModeration).to receive(:current).and_return(MediaModeration::Rekognition.new(client: client))
     client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [] })
-    expect(ChildSafety::HiveCombined).not_to receive(:new) if mode == "manual_review"
+    expect(ChildSafety::HiveCombined).not_to receive(:new) if %w[manual_review founder_rekognition creators_rekognition creator_launch].include?(mode)
   end
 
   after { FileUtils.rm_rf(dir) }
@@ -94,18 +94,12 @@ RSpec.describe "Creator photo pilot", type: :request do
     expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
   end
 
-  shared_examples "a screened pilot" do
-    let(:checker) { instance_double(ChildSafety::HiveCombined, check: :clear) }
+  shared_examples "automatic photo approval" do |matching_result|
+    before { profile.enable_feature!(:photo_auto_approval) unless %w[creators_rekognition creator_launch].include?(mode) }
 
-    before do
-      ENV.update("HIVE_CSA_PROJECT_ID" => "test-project", "HIVE_CSA_API_KEY" => "dummy")
-      allow(ChildSafety::HiveCombined).to receive(:new).and_return(checker)
-      profile.enable_feature!(:photo_auto_approval)
-    end
-
-    it "releases clean photos for posts and covers after both checks without a review" do
+    it "releases clean photos for posts and covers after the configured checks without a review" do
       photo = upload(status: "ready")
-      expect(photo.moderation).to include("auto_approved" => true, "child_safety_decision" => "clear",
+      expect(photo.moderation).to include("auto_approved" => true, "child_safety_decision" => matching_result,
                                          "rekognition_decision" => "ok", "review_mode" => mode)
       expect(storage.head(photo.upload_key)).to be_nil
       post "/api/v1/posts", params: { photo_ids: [ photo.id ], status: "published" }, headers: auth_headers(creator), as: :json
@@ -115,9 +109,29 @@ RSpec.describe "Creator photo pilot", type: :request do
       expect(response.parsed_body).to include("cover_photo_status" => "ready")
       get "/api/v1/profiles/#{profile.handle}"
       expect(response.parsed_body.dig("cover_photo", "src")).to include("/public/")
-      expect(checker).to have_received(:check).twice
+      expect(checker).to have_received(:check).twice if matching_result == "clear"
       expect(client.api_requests.pluck(:operation_name)).to eq([ :detect_moderation_labels ] * 2)
       expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+    end
+  end
+
+  shared_examples "a screened pilot" do
+    let(:checker) { instance_double(ChildSafety::HiveCombined, check: :clear) }
+
+    before do
+      ENV.update("HIVE_CSA_PROJECT_ID" => "test-project", "HIVE_CSA_API_KEY" => "dummy")
+      allow(ChildSafety::HiveCombined).to receive(:new).and_return(checker)
+    end
+
+    include_examples "automatic photo approval", "clear"
+
+    it "rejects a skipped match check instead of falling back to Rekognition alone" do
+      photo = staged_photo
+      photo.update!(status: "uploaded")
+      allow(checker).to receive(:check).and_return(:not_run)
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      expect(photo.reload.variants).to be_empty
+      expect(client.api_requests).to be_empty
     end
 
     it "retries original cleanup after automatic approval without rechecking or deleting the published variants" do
@@ -211,14 +225,13 @@ RSpec.describe "Creator photo pilot", type: :request do
     end
   end
 
-  describe "founder pilot", if: PhotoFixtures.imagemagick? do
-    let(:mode) { "founder" }
-    include_examples "a screened pilot"
-
+  shared_examples "founder restrictions" do
     before do
       creator.update!(role: "admin")
       creator.verify_email!
-      ENV.update("CHILD_SAFETY_FOUNDER_ID" => creator.id.to_s, "CHILD_SAFETY_ADMIN_IDS" => creator.id.to_s)
+      reviewer.verify_email!
+      backup.verify_email!
+      ENV.update("CHILD_SAFETY_FOUNDER_ID" => creator.id.to_s, "CHILD_SAFETY_ADMIN_IDS" => "#{creator.id},#{backup.id}")
       ENV.delete("CHILD_SAFETY_EMAIL")
     end
 
@@ -233,11 +246,11 @@ RSpec.describe "Creator photo pilot", type: :request do
       expect { MediaImport.call(user: reviewer, url: "https://example.org/test.jpg") }.to raise_error(MediaImport::Error)
       put "/api/v1/profile/cover", params: { media_id: 123 }, headers: auth_headers(reviewer), as: :json
       expect(response).to have_http_status(:service_unavailable)
-      expect(checker).not_to have_received(:check)
+      expect(client.api_requests).to be_empty
     end
 
     it "keeps flagged covers private until a different named admin opens and approves them" do
-      allow(checker).to receive(:check).and_return(:hold)
+      client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] })
       photo = upload
       put "/api/v1/profile/cover", params: { media_id: photo.id }, headers: auth_headers(creator), as: :json
       expect(response.parsed_body).to include("cover_photo_status" => "held", "cover_photo" => nil)
@@ -268,8 +281,14 @@ RSpec.describe "Creator photo pilot", type: :request do
       expect { profile.posts.sole.publish! }.to raise_error(ActiveRecord::RecordInvalid, /review/)
       MediaProcessJob.new.perform(photo.id)
       expect(photo.reload).to be_held
-      expect(checker).to have_received(:check).once
+      expect(client.api_requests.size).to eq(1)
     end
+  end
+
+  describe "founder pilot", if: PhotoFixtures.imagemagick? do
+    let(:mode) { "founder" }
+    include_examples "a screened pilot"
+    include_examples "founder restrictions"
 
     it "rechecks trust at release and never reassigns a queued upload to a different founder" do
       allow(checker).to receive(:check) { profile.disable_feature!(:photo_auto_approval); :clear }
@@ -282,6 +301,229 @@ RSpec.describe "Creator photo pilot", type: :request do
       reviewer.verify_email!
       expect { MediaProcessJob.new.perform(queued.id) }.to raise_error(ChildSafety::Unavailable)
       expect(queued.reload.status).to eq("uploaded")
+    end
+  end
+
+  describe "Rekognition-only founder pilot", if: PhotoFixtures.imagemagick? do
+    let(:mode) { "founder_rekognition" }
+    include_examples "automatic photo approval", "not_run"
+    include_examples "founder restrictions"
+
+    it "keeps failed and incomplete scans private and refuses to process across modes" do
+      photo = staged_photo
+      photo.update!(status: "uploaded")
+      client.stub_responses(:detect_moderation_labels, "AccessDeniedException", { moderation_labels: [] })
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(Aws::Rekognition::Errors::AccessDeniedException)
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      ENV.update("CHILD_SAFETY_PROVIDER" => "founder", "HIVE_CSA_PROJECT_ID" => "test", "HIVE_CSA_API_KEY" => "dummy")
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      expect(photo.reload).to have_attributes(status: "processing", variants: {})
+      expect(storage.head(photo.upload_key)).to be_present
+      expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+    end
+
+    it "requires the individual auto-approval grant at admission and release" do
+      profile.disable_feature!(:photo_auto_approval)
+      allow(client).to receive(:detect_moderation_labels).and_wrap_original do |original, **params|
+        profile.enable_feature!(:photo_auto_approval)
+        original.call(**params)
+      end
+      expect(upload.moderation).to include("auto_eligible" => false, "auto_approved" => false)
+      allow(client).to receive(:detect_moderation_labels).and_wrap_original do |original, **params|
+        profile.disable_feature!(:photo_auto_approval)
+        original.call(**params)
+      end
+      expect(upload.moderation).to include("auto_eligible" => true, "auto_approved" => false)
+    end
+  end
+
+  shared_examples "creator access without grants" do
+    it "allows ordinary creators without grants or email verification, but never a fan or anonymous viewer" do
+      [ creator, create(:user) ].each do |user|
+        expect(user).not_to be_email_verified
+        expect(user.profile.feature?(:photo_uploads)).to be(false)
+        expect(user.profile.feature?(:photo_auto_approval)).to be(false)
+        get "/api/v1/current_user", headers: auth_headers(user)
+        expect(response.parsed_body.dig("user", "photo_uploads_enabled")).to be(true)
+        expect { start(user) }.to change(user.media_assets, :count).by(1)
+        expect(user.media_assets.sole.moderation).to include("review_mode" => mode, "auto_eligible" => true)
+      end
+      expect(MediaStorage.photo_uploads_enabled?(nil)).to be(false)
+      expect { start(create(:user, onboarding: "fan")) }.not_to change(MediaAsset, :count)
+      ENV["CREATOR_FEATURES"] = ""
+      expect { start(create(:user)) }.not_to change(MediaAsset, :count)
+    end
+  end
+
+  describe "Creator Launch Mode" do
+    let(:mode) { "creator_launch" }
+
+    before do
+      reviewer.verify_email!
+      ENV.delete("CHILD_SAFETY_ESCALATION_EMAIL")
+      ENV.update("CHILD_SAFETY_ADMIN_IDS" => reviewer.id.to_s, "CHILD_SAFETY_FOUNDER_ID" => reviewer.id.to_s,
+                 "CREATOR_FEATURES" => "posts,members")
+    end
+
+    include_examples "creator access without grants"
+
+    it "keeps the reviewer text-only even with old grants, API access or a previously uploaded file" do
+      make_poster(reviewer, handle: "soleadmin").enable_feature!(:photo_uploads)
+      reviewer.profile.enable_feature!(:photo_auto_approval)
+      get "/api/v1/current_user", headers: auth_headers(reviewer)
+      expect(response.parsed_body.dig("user", "photo_uploads_enabled")).to be(false)
+      get "/api/v1/profiles/#{reviewer.profile.handle}", headers: auth_headers(reviewer)
+      expect(response.parsed_body["photo_uploads_enabled"]).to be(false)
+      expect { start(reviewer) }.not_to change(MediaAsset, :count)
+      expect(response).to have_http_status(:service_unavailable)
+      key = ApiKey.generate!(user: reviewer, name: "scheduler")
+      post "/api/v1/media", params: { content_type: "image/jpeg", byte_size: 100 },
+           headers: { "Authorization" => "Bearer #{key.plaintext}" }, as: :json
+      expect(response).to have_http_status(:service_unavailable)
+      expect(MediaImport).not_to receive(:addresses_for)
+      expect { MediaImport.call(user: reviewer, url: "https://example.org/test.jpg") }.to raise_error(MediaImport::Error)
+
+      photo = ready_photo(reviewer)
+      put "/api/v1/profile/cover", params: { media_id: photo.id }, headers: auth_headers(reviewer), as: :json
+      expect(response).to have_http_status(:service_unavailable)
+      post "/api/v1/posts", params: { photo_ids: [ photo.id ], status: "draft" }, headers: auth_headers(reviewer), as: :json
+      expect(response).to have_http_status(:unprocessable_content)
+      post "/api/v1/posts", params: { caption: "Hello", status: "published" }, headers: auth_headers(reviewer), as: :json
+      expect(reviewer.profile.posts.sole).to be_published
+    end
+
+    it "does not publish existing drafts or scheduled photos after the reviewer is excluded" do
+      ENV["CHILD_SAFETY_PROVIDER"] = "creators_rekognition"
+      page = make_poster(reviewer, handle: "soleadmin")
+      old_post = publish_post(page)
+      scheduled = waiting_post(page, at: 1.minute.ago)
+      draft = page.posts.create!(user: reviewer, caption: "A draft")
+      ready_photo(reviewer, post: draft)
+      ENV["CHILD_SAFETY_PROVIDER"] = mode
+      expect { draft.reload.publish! }.to raise_error(ActiveRecord::RecordInvalid, /review account/)
+      PublishDuePostsJob.new.perform
+      expect(scheduled.reload).to be_draft
+      expect(old_post.reload).to be_published
+    end
+
+    it "blocks completion and processing of previous uploads when the uploader becomes the reviewer" do
+      start
+      photo = creator.media_assets.sole
+      creator.update!(role: "admin")
+      creator.verify_email!
+      ENV.update("CHILD_SAFETY_ADMIN_IDS" => creator.id.to_s, "CHILD_SAFETY_FOUNDER_ID" => creator.id.to_s)
+      post "/api/v1/media/#{photo.id}/complete", headers: auth_headers(creator)
+      expect(response).to have_http_status(:service_unavailable)
+      photo.update!(status: "uploaded")
+      expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+      expect(client.api_requests).to be_empty
+    end
+
+    context "with photo processing", if: PhotoFixtures.imagemagick? do
+      include_examples "automatic photo approval", "not_run"
+
+      it "accepts other admins as creators but only the designated reviewer can open and approve a held cover" do
+        creator.update!(role: "admin")
+        client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] })
+        photo = upload
+        expect(photo.moderation).to include("launch_reviewer_id" => reviewer.id, "auto_approved" => false, "rekognition_decision" => "hold")
+        expect(photo.variants.values.pluck("key")).to all(start_with("media/private/"))
+        put "/api/v1/profile/cover", params: { media_id: photo.id }, headers: auth_headers(creator), as: :json
+        expect(response.parsed_body).to include("cover_photo_status" => "held", "cover_photo" => nil)
+        get queue, headers: auth_headers(reviewer)
+        expect(response.parsed_body["photos"].sole).to include("flagged" => true, "preview" => nil)
+        key = ApiKey.generate!(user: reviewer, name: "scheduler")
+        get "#{queue}/#{photo.id}", headers: { "Authorization" => "Bearer #{key.plaintext}" }
+        expect(response).to have_http_status(:not_found)
+        token = preview(photo).fetch("review_token")
+        [ creator, backup ].each do |other|
+          expect(MediaAsset.reviewable_by(other)).to be_empty
+          preview(photo, as: other)
+          expect(response).to have_http_status(:not_found)
+          decide(photo, "allow", as: other, token: token)
+          expect(response).to have_http_status(:not_found)
+          expect(photo.reload).to be_held
+        end
+        decide(photo, "allow", token: token)
+        expect(photo.reload).to be_ready
+        expect(profile.reload.cover_photo_json[:src]).to include("/public/")
+      end
+
+      it "does not delegate held photos after a responder or provider switch" do
+        client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] })
+        photo = upload
+        backup.verify_email!
+        ENV.update("CHILD_SAFETY_ADMIN_IDS" => backup.id.to_s, "CHILD_SAFETY_FOUNDER_ID" => backup.id.to_s)
+        expect(MediaAsset.reviewable_by(backup)).to be_empty
+        expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+        ENV.update("CHILD_SAFETY_ADMIN_IDS" => "#{reviewer.id},#{backup.id}", "CHILD_SAFETY_PROVIDER" => "creators_rekognition")
+        expect(photo.review!("remove", reviewer: backup)).to be(false)
+        expect(photo.reload).to be_held
+      end
+    end
+  end
+
+  describe "Rekognition for all creators" do
+    let(:mode) { "creators_rekognition" }
+
+    before do
+      reviewer.verify_email!
+      backup.verify_email!
+      ENV["CREATOR_FEATURES"] = "posts,members"
+    end
+
+    include_examples "creator access without grants"
+
+    it "keeps text publishing open while missing an independent responder" do
+      ENV["CHILD_SAFETY_ADMIN_IDS"] = reviewer.id.to_s
+      expect { start }.not_to change(MediaAsset, :count)
+      expect(response).to have_http_status(:service_unavailable)
+      post "/api/v1/posts", params: { caption: "Hello", status: "published" }, headers: auth_headers(creator), as: :json
+      expect(profile.posts.sole).to be_published
+    end
+
+    context "with photo processing", if: PhotoFixtures.imagemagick? do
+      include_examples "automatic photo approval", "not_run"
+
+      it "holds flags privately for a different responder even when the uploader is an admin" do
+        creator.update!(role: "admin")
+        ENV["CHILD_SAFETY_ADMIN_IDS"] += ",#{creator.id}"
+        client.stub_responses(:detect_moderation_labels, { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] })
+        photo = upload
+        expect(photo.variants.values.pluck("key")).to all(start_with("media/private/"))
+        expect(photo.api_json).to include(urls: {}, placeholder: nil)
+        expect(photo.moderation).to include("auto_approved" => false, "rekognition_decision" => "hold")
+        expect(MediaAsset.reviewable_by(creator)).to be_empty
+        token = preview(photo).fetch("review_token")
+        decide(photo, "allow", as: creator, token: token)
+        expect(response).to have_http_status(:not_found)
+        expect(photo.reload).to be_held
+        decide(photo, "allow", token: token)
+        expect(photo.reload).to be_ready
+      end
+
+      it "never releases a partial result or a queued photo after a change of policy" do
+        photo = staged_photo
+        photo.update!(status: "uploaded")
+        client.stub_responses(:detect_moderation_labels, { moderation_labels: [] })
+        expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+        ENV["CHILD_SAFETY_PROVIDER"] = "manual_review"
+        profile.enable_feature!(:photo_uploads)
+        expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+        expect(client.api_requests.size).to eq(1)
+        expect(photo.reload).to have_attributes(status: "processing", variants: {})
+      end
+
+      it "rechecks creator eligibility after the scan" do
+        photo = staged_photo
+        photo.update!(status: "uploaded")
+        allow(client).to receive(:detect_moderation_labels).and_wrap_original do |original, **params|
+          creator.update!(onboarding: "fan")
+          original.call(**params)
+        end
+        expect { MediaProcessJob.new.perform(photo.id) }.to raise_error(ChildSafety::Unavailable)
+        expect(photo.reload.variants).to be_empty
+      end
     end
   end
 

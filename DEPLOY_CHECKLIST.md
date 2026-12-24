@@ -393,8 +393,20 @@ settings in C8 to roll out media alone.
    use `manual_review` with individual grants. The [hybrid pilot](deploy/creator-media/SAFETY.md#phase-2-hybrid-pilot)
    requires Hive Combined, Rekognition and a separate `photo_auto_approval`
    grant for automatic release. The [founder pilot](deploy/creator-media/SAFETY.md#founder-pilot)
-   keeps those checks but restricts uploads to one designated administrator.
-   Flagged photos require another named admin. No pilot uses global Hive intake.
+   restricts uploads to one designated administrator. Use `founder` for both
+   checks or explicitly choose `founder_rekognition` for Rekognition alone
+   without known-material matching. Both require the individual grants for auto-approval.
+   For [all creators with Rekognition](deploy/creator-media/SAFETY.md#all-creators-with-rekognition),
+   use `creators_rekognition` without per-creator grants or Hive. Require two
+   independent responders with confirmed addresses. Migrate reports before
+   deploying. Test conflict routing in both directions before launch.
+   For [Creator Launch Mode](deploy/creator-media/SAFETY.md#creator-launch-mode),
+   choose `creator_launch` instead: set both `CHILD_SAFETY_FOUNDER_ID` and
+   `CHILD_SAFETY_ADMIN_IDS` to `1`. This account reviews flags but cannot
+   upload post photos or covers. An independent inbox is optional. Without
+   one, reports about account 1 stay open and hidden from that account, with
+   no email even for urgent reports. Test confidentiality and the primary
+   pager for other creators. Keep intake off until the runbook is approved.
    In staging verify a cover and post in G1, the
    locked and unlocked views of a members-only post, deletion, and `/up/jobs`.
    For signed S3 reads, expect `X-Amz-Signature` instead of a CloudFront
@@ -1143,8 +1155,9 @@ LevelCode's sign-in callback is then
 | `CUSTOM_DOMAINS` | Before the deploy | `off` | Hides own domains until the CloudFront side exists. **Domains are on when this is unset.** |
 | `MEDIA_BUCKET` | After gated deploy, C6 | bucket name | Storage, not permission to accept photos. |
 | `MEDIA_UPLOADS_ENABLED` | After safety approval only | `true` | Master switch for post/cover intake. Requires [mode-specific safety settings](deploy/creator-media/SAFETY.md). |
-| `CHILD_SAFETY_PROVIDER` | Before photo activation | `founder`, `manual_review`, `hybrid` or `hive_combined` | Founder-only, invitation-only pilots, or a separate global launch with Hive. |
-| `CHILD_SAFETY_FOUNDER_ID` | Founder pilot only | Numeric admin user ID | Also include in `CHILD_SAFETY_ADMIN_IDS`. Verified account email is used if `CHILD_SAFETY_EMAIL` is unset. |
+| `CHILD_SAFETY_PROVIDER` | Before photo activation | `founder_rekognition`, `founder`, `manual_review`, `hybrid`, `creators_rekognition`, `creator_launch` or `hive_combined` | Select one explicit policy on every node. |
+| `CHILD_SAFETY_FOUNDER_ID` | Founder pilots or Creator Launch | Numeric admin user ID | Sole uploader in founder pilots; excluded reviewer in Creator Launch. Verified account email is used if `CHILD_SAFETY_EMAIL` is unset. |
+| `CHILD_SAFETY_ESCALATION_EMAIL` | Optional in Creator Launch | Independent monitored address | Receives ID-only alerts about the reviewer. No fallback to the reviewer or shared pager. |
 | `MEDIA_CDN_HOST` | Before the deploy | `media.thin.ly` | Where photos are served from. |
 | `MEDIA_CDN_KEY_PAIR_ID` | Before the deploy | `K…` | Signs the addresses of members-only photos. |
 | `MEDIA_CDN_PRIVATE_KEY` | Before the deploy, via Secrets Manager | the key on one line, `\n` between lines | Same. |

@@ -98,6 +98,125 @@ RSpec.describe "Reports and blocks", type: :request do
     let(:admin) { create(:user, role: "admin") }
     let!(:report) { Report.create!(subject: creator.profile, reason: "scam") }
 
+    it "hides an admin's own reports, counts and actions, even when the subject is deleted" do
+      creator.update!(role: "admin")
+      admin.verify_email!
+      stub_const("ENV", ENV.to_h.merge("CHILD_SAFETY_ADMIN_IDS" => "#{creator.id},#{admin.id}",
+        "CHILD_SAFETY_EMAIL" => creator.email))
+      item = publish_post(make_poster(creator), caption: "Text", photos: 0)
+      comment = Comment.create!(post: item, user: creator, body: "A reply")
+      reporter = create(:user)
+      sensitive = [ creator.profile, item, comment ].map do |subject|
+        Report.create!(subject: subject, reporter: reporter, reason: "child_safety", details: "Private")
+      end
+      alerts = ActionMailer::Base.deliveries.select { |mail| mail.subject.include?("[Urgent report] child safety") }
+      expect(alerts.size).to eq(3)
+      alerts.each do |alert|
+        expect(alert.to).to eq([ admin.email ])
+        expect(alert.reply_to).to eq([ admin.email ])
+        expect(alert.encoded).not_to include(reporter.email, "Private")
+      end
+      comment.destroy!
+      get "/api/v1/admin/reports", headers: auth_headers(creator)
+      expect(response.headers["Cache-Control"]).to include("no-store")
+      expect(response.parsed_body).to eq("open" => 0, "reports" => [])
+      [ report, *sensitive ].each do |entry|
+        patch "/api/v1/admin/reports/#{entry.id}", params: { status: "dismissed" }, headers: auth_headers(creator), as: :json
+        expect(response).to have_http_status(:not_found)
+        expect(entry.reload.status).to eq("open")
+      end
+      expect { report.resolve!(by: creator, status: "dismissed") }.to raise_error(ActiveRecord::RecordNotFound)
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body["open"]).to eq(4)
+      patch "/api/v1/admin/reports/#{sensitive.last.id}", params: { status: "actioned" }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:ok)
+      expect(sensitive.last.reload.resolved_by).to eq(admin)
+    end
+
+    it "keeps reviewer reports open and inaccessible in Creator Launch Mode without a safe escalation inbox" do
+      admin.verify_email!
+      profile = make_poster(admin, handle: "soleadmin")
+      item = publish_post(profile, caption: "Text", photos: 0)
+      comment = Comment.create!(post: item, user: admin, body: "A reply")
+      allow(Rails.env).to receive(:production?).and_return(true)
+      stub_const("ENV", ENV.to_h.except("CHILD_SAFETY_ESCALATION_EMAIL").merge("CHILD_SAFETY_PROVIDER" => "creator_launch",
+        "CHILD_SAFETY_FOUNDER_ID" => admin.id.to_s, "CHILD_SAFETY_ADMIN_IDS" => admin.id.to_s,
+        "CHILD_SAFETY_EMAIL" => "pager@example.org"))
+      ActionMailer::Base.deliveries.clear
+
+      post "/api/v1/reports", params: { handle: profile.handle, reason: "child_safety", details: "Private" },
+        headers: auth_headers(creator), as: :json
+      expect(response).to have_http_status(:created)
+      entries = [ Report.last ]
+      ENV["CHILD_SAFETY_ESCALATION_EMAIL"] = admin.email.upcase
+      entries << Report.create!(subject: item, reason: "violence")
+      ENV["CHILD_SAFETY_ESCALATION_EMAIL"] = "pager@example.org"
+      entries << Report.create!(subject: comment, reason: "spam")
+      comment.destroy!
+      expect { ReportMailer.with(report_id: entries.first.id).urgent.deliver_now }.to raise_error(ChildSafety::Unavailable)
+      expect(ActionMailer::Base.deliveries).to be_empty
+      expect(Report.unresolved.where(subject_user_id: admin.id)).to match_array(entries)
+
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body["open"]).to eq(1)
+      expect(response.parsed_body["reports"].sole["id"]).to eq(report.id)
+      entries.each do |entry|
+        patch "/api/v1/admin/reports/#{entry.id}", params: { status: "dismissed" }, headers: auth_headers(admin), as: :json
+        expect(response).to have_http_status(:not_found)
+        expect { entry.resolve!(by: admin, status: "actioned") }.to raise_error(ActiveRecord::RecordNotFound)
+        expect(entry.reload.status).to eq("open")
+      end
+      Report.create!(subject: creator.profile, reason: "child_safety")
+      expect(ActionMailer::Base.deliveries.sole.to).to eq([ "pager@example.org" ])
+    end
+
+    it "routes even nonurgent reports about the Creator Launch Mode reviewer outside their queue, by ID only" do
+      admin.verify_email!
+      other = create(:user, role: "admin")
+      allow(Rails.env).to receive(:production?).and_return(true)
+      stub_const("ENV", ENV.to_h.merge("CHILD_SAFETY_PROVIDER" => "creator_launch", "CHILD_SAFETY_FOUNDER_ID" => admin.id.to_s,
+        "CHILD_SAFETY_ADMIN_IDS" => admin.id.to_s, "CHILD_SAFETY_EMAIL" => admin.email,
+        "CHILD_SAFETY_ESCALATION_EMAIL" => "independent@example.org"))
+      %w[child_safety violence spam].each do |reason|
+        entry = Report.create!(subject: admin.profile, reporter: creator, reason: reason, details: "Private details")
+        mail = ActionMailer::Base.deliveries.last
+        expect(mail.to).to eq([ "independent@example.org" ])
+        expect(mail.reply_to).to eq(mail.to)
+        expect(mail.body.to_s).to include("report ##{entry.id}")
+        [ creator.email, "Private details", admin.email ].each { |secret| expect(mail.encoded).not_to include(secret) }
+        patch "/api/v1/admin/reports/#{entry.id}", params: { status: "dismissed" }, headers: auth_headers(admin), as: :json
+        expect(response).to have_http_status(:not_found)
+        expect(entry.reload.status).to eq("open")
+      end
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body["open"]).to eq(1)
+      expect(response.parsed_body["reports"].sole["id"]).to eq(report.id)
+      get "/api/v1/admin/reports", headers: auth_headers(other)
+      expect(response).to have_http_status(:not_found)
+      Report.create!(subject: creator.profile, reason: "violence", details: "Sensitive report")
+      mail = ActionMailer::Base.deliveries.last
+      expect(mail.to).to eq([ admin.email ])
+      expect(mail.encoded).not_to include("Sensitive report")
+    end
+
+    it "excludes the subject from urgent mail even outside the safety responder list" do
+      creator.update!(role: "admin")
+      admin.verify_email!
+      stub_const("ENV", ENV.to_h.merge("CHILD_SAFETY_ADMIN_IDS" => admin.id.to_s, "CHILD_SAFETY_EMAIL" => creator.email.upcase))
+      %w[violence child_safety].each do |reason|
+        Report.create!(subject: creator.profile, reason: reason)
+        expect(ActionMailer::Base.deliveries.last.to).to eq([ admin.email ])
+      end
+    end
+
+    it "does not expose legacy reports with an unknown author" do
+      report.update_column(:subject_user_id, nil)
+      get "/api/v1/admin/reports", headers: auth_headers(admin)
+      expect(response.parsed_body).to eq("open" => 0, "reports" => [])
+      patch "/api/v1/admin/reports/#{report.id}", params: { status: "dismissed" }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:not_found)
+    end
+
     it "confines child-safety details and actions to named admins and sends only a reference" do
       responder = create(:user, role: "admin")
       stub_const("ENV", ENV.to_h.merge("CHILD_SAFETY_EMAIL" => "pager@example.org", "CHILD_SAFETY_ADMIN_IDS" => responder.id.to_s))
