@@ -9,28 +9,36 @@ unless recovery&.enabled? && recovery.klass == "MediaSafetyRecoveryJob" && recov
   missing << "media_safety_recovery schedule"
 end
 missing << "outstanding media cases" if MediaSafetyCase.incomplete.exists?
-puts "Global photo intake: #{MediaStorage.photo_uploads_enabled? ? 'enabled' : 'disabled'}"
+missing << "unattributed open reports (restricted triage required)" if Report.unresolved.exists?(subject_user_id: nil)
+global = ChildSafety.all_creators? || !ChildSafety.pilot_mode
+puts "Global photo intake: #{global && MediaStorage.photo_intake_open? ? 'enabled' : 'disabled'}"
 if (mode = ChildSafety.pilot_mode)
-  grants = Profile.where("features @> ?", [ "photo_uploads" ].to_json)
   pending = MediaAsset.where(status: "held").where("moderation->>'review_mode' = ?", mode)
-  if ChildSafety.founder_pilot?
-    grants = grants.where(user_id: ChildSafety.founder_id)
-    reviewers = User.where(role: "admin", id: ChildSafety.responder_ids).where.not(id: ChildSafety.founder_id)
-    puts "Independent reviewers: #{reviewers.count} (flagged photos stay blocked until independently reviewed)"
-    puts "Alert destination: #{ENV['CHILD_SAFETY_EMAIL'].present? ? 'configured pager' : 'founder account (verification required)'}"
+  if ChildSafety.all_creators?
+    missing << "CREATOR_FEATURES must include posts for everyone" unless Profile.features_for_everyone.include?("posts")
+    puts "#{mode}: all creators with posts, no personal grants, #{pending.count} waiting for review"
+    puts "Auto-approve after Rekognition passes (no Hive matching); flags require independent review"
+    puts "Responders with confirmed alert addresses: #{ChildSafety.verified_responders.count}"
+  else
+    grants = Profile.where("features @> ?", [ "photo_uploads" ].to_json)
+    if ChildSafety.founder_pilot?
+      grants = grants.where(user_id: ChildSafety.founder_id)
+      reviewers = ChildSafety.verified_responders.where.not(id: ChildSafety.founder_id)
+      puts "Independent reviewers: #{reviewers.count} (founder reports go to another responder)"
+    end
+    puts "#{mode}: #{grants.count} upload grants, #{pending.count} waiting for review"
   end
-  puts "#{mode}: #{grants.count} upload grants, #{pending.count} waiting for review"
   puts "Pilot switch: #{ENV['MEDIA_UPLOADS_ENABLED'] == 'true' ? 'on' : 'off'}"
   if ARGV.first.present? || ChildSafety.founder_pilot?
     user = ARGV.first.present? ? Profile.find_by_handle(ARGV.first)&.user : User.find_by(id: ChildSafety.founder_id)
     profile = MediaStorage.pilot_profile(user)
     missing << "eligible pilot creator" unless profile
     puts "Selected creator intake: #{MediaStorage.photo_uploads_enabled?(user) ? 'enabled' : 'disabled'}"
-    automatic = ChildSafety::AUTO_PILOT_MODES.include?(mode) && profile&.feature?(:photo_auto_approval)
+    automatic = ChildSafety::AUTO_PILOT_MODES.include?(mode) && MediaStorage.auto_eligible?(user)
     missing << "founder photo_auto_approval grant" if ChildSafety.founder_pilot? && !automatic
     policy = if !automatic
       "manual review"
-    elsif mode == ChildSafety::REKOGNITION_ONLY
+    elsif ChildSafety::REKOGNITION_ONLY_MODES.include?(mode)
       "auto-approve after Rekognition passes (no Hive matching)"
     else
       "auto-approve after both checks pass"

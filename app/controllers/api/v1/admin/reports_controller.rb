@@ -56,13 +56,15 @@ module Api
         private
 
         def require_admin
+          no_store
           head :not_found unless current_user.admin?
         end
 
         def visible_reports
-          return Report.all if ChildSafety.responder_ids.include?(current_user.id)
+          reports = Report.independent_of(current_user)
+          return reports if ChildSafety.responder_ids.include?(current_user.id)
 
-          Report.where.not(reason: "child_safety")
+          reports.where.not(reason: "child_safety")
         end
 
         def open_counts

@@ -18,10 +18,11 @@ to approve, not evidence of compliance. No automatic report is filed.
    retention. Confirm the [DMCA agent designation](https://www.copyright.gov/dmca-directory/),
    published contact, notice/counter-notice process and repeat-infringer
    procedure. These are external launch requirements, not settings.
-3. Choose exactly one mode. The [manual pilot](#phase-1-manual-pilot) and
-   [Rekognition-only founder pilot](#founder-pilot) do not use Hive.
+3. Choose exactly one mode. The [manual pilot](#phase-1-manual-pilot),
+   [Rekognition-only founder pilot](#founder-pilot) and
+   [all-creator Rekognition mode](#all-creators-with-rekognition) do not use Hive.
    For `founder` (dual checks), the [hybrid pilot](#phase-2-hybrid-pilot)
-   or global intake, obtain approval
+   or `hive_combined`, obtain approval
    and an Enterprise **Combined** project for
    [Hive with Thorn](https://docs.thehive.ai/docs/csam-detection-combined-api)
    or implement and independently validate another approved provider.
@@ -64,10 +65,10 @@ Configure the web and worker consistently. Never paste keys into chat.
 | Setting | Requirement |
 | --- | --- |
 | MEDIA_BUCKET / MEDIA_REGION / MEDIA_MODERATION | Dedicated normal bucket / us-east-1 / rekognition. Never off. |
-| CHILD_SAFETY_PROVIDER | `founder_rekognition` or `founder` (one uploader), `manual_review` or `hybrid` (invitation only), or `hive_combined` (global); no automatic fallback |
+| CHILD_SAFETY_PROVIDER | `founder_rekognition` or `founder` (one uploader), `manual_review` or `hybrid` (invitation only), `creators_rekognition` or `hive_combined` (global); no automatic fallback |
 | HIVE_CSA_PROJECT_ID / HIVE_CSA_API_KEY | Required for `founder`, `hybrid` and `hive_combined`. Exact approved Combined project and its secret |
 | CHILD_SAFETY_EMAIL | Single monitored pager address. Both founder modes can default to the designated admin's verified account email. Test acknowledgment and escalation. |
-| CHILD_SAFETY_ADMIN_IDS | Comma-separated numeric IDs of trained current admins. At least two except in the founder modes, which require the founder's ID and permit additional reviewers. Restricts pilot reviews and child reports, not vault access. |
+| CHILD_SAFETY_ADMIN_IDS | At least two distinct, trained current admins by comma-separated numeric user ID. Confirm their individual alert addresses. Founder modes must include the founder. Restricts reviews and child reports, not vault access. |
 | CHILD_SAFETY_FOUNDER_ID | Both founder modes: the one permitted uploader's numeric user ID, never a handle, email or list. |
 | CHILD_SAFETY_BUCKET / CHILD_SAFETY_KMS_KEY_ARN | Isolated vault and full us-east-1 CMK key ARN |
 | CHILD_SAFETY_RUNBOOK_APPROVED | true only after documented organizational approval and drills |
@@ -148,6 +149,35 @@ not a clearance or a report. Complete the safeguards above except Hive enrollmen
    existing approved media. Reconcile outstanding jobs and pilot holds
    before changing modes. **Do not use the global `hive_combined` mode for any pilot.**
 
+## All creators with Rekognition
+
+This is a separate rollout, not an extension of a founder grant. Keep
+`MEDIA_UPLOADS_ENABLED=false` on web and workers during setup. Apply the
+report ownership migration before deploying the new code. Complete the
+launch checklist and approve this specific policy: **no Hive matching**.
+
+1. Select `CHILD_SAFETY_PROVIDER=creators_rekognition`, `MEDIA_MODERATION=rekognition`,
+   `MEDIA_REGION=us-east-1` and include `posts` in `CREATOR_FEATURES`.
+   Configure both buckets, the evidence key, a monitored `CHILD_SAFETY_EMAIL`
+   and at least two independent trained admins with confirmed email addresses.
+   Do not set the runbook approval based on configuration alone.
+2. Run `bin/rails runner deploy/creator-media/check_safety.rb` on each node.
+   In staging, test two ordinary creators without grants. No paid plan,
+   badge, founder ID, email confirmation or personal photo grants are required
+   to post. Fans and anonymous viewers cannot upload. Revoking a pilot grant
+   does **not** disable an individual in this global mode.
+3. A complete result without a policy flag releases the photo for its intended
+   audience, not the post itself. Rekognition labels do not check against
+   known abuse material; the matching decision is recorded as `not_run`.
+   A flag holds the file privately for **Team > Reports > Photo review**.
+   Incomplete results and provider errors block release and retry. Test
+   failed scans, flagged covers, a members-only post and conflict routing.
+4. Only after approval and drills, activate the master switch consistently
+   across web and workers. Check the global and individual intake status.
+   To pause, turn it off on every node and restart workers. Text posts stay
+   available. Reconcile pending files, holds and upload targets before any
+   provider switch; a new mode cannot release old queued files.
+
 ## Founder pilot
 
 Only the designated admin can upload post photos and covers. Keep intake
@@ -173,20 +203,25 @@ external backup coverage, drills and approval for the selected policy.
    puts [user.id, user.admin?, user.email_verified?].inspect
    ```
 
-2. On web and workers, in addition to the safety settings above, configure:
+2. Choose exactly one provider on web and workers:
+
+   - `CHILD_SAFETY_PROVIDER=founder`: set both `HIVE_CSA_PROJECT_ID` and
+     `HIVE_CSA_API_KEY` for the approved Combined project.
+   - `CHILD_SAFETY_PROVIDER=founder_rekognition`: explicitly omit matching.
+
+   Then configure these shared settings in addition to the launch requirements:
 
    ```dotenv
    MEDIA_UPLOADS_ENABLED=false
-   CHILD_SAFETY_PROVIDER=founder_rekognition
    MEDIA_MODERATION=rekognition
    CHILD_SAFETY_FOUNDER_ID=<user-id>
-   CHILD_SAFETY_ADMIN_IDS=<same-user-id>
+   CHILD_SAFETY_ADMIN_IDS=<same-user-id>,<independent-admin-id>
    ```
 
    Leave `CHILD_SAFETY_EMAIL` unset to use the founder's verified account
-   inbox for case and child-safety report references. Secure it with MFA
-   and monitor it. Changing the email disables this fallback until verified
-   again. An explicit monitored pager takes precedence. No media is emailed.
+   inbox for unrelated alerts. Confirm both responders' addresses, secure
+   them with MFA and test delivery. Founder reports and incidents go directly
+   to another named responder, never to the founder or a shared pager.
 3. With posts enabled, grant both profile permissions and run preflight:
 
    ```sh
@@ -203,11 +238,9 @@ external backup coverage, drills and approval for the selected policy.
    sign-off, follow the Phase 1 activation and rollback steps without changing
    the selected mode. Global intake must remain disabled.
 4. An ordinary flag stays private. The founder cannot
-   preview or decide their own review. With zero independent reviewers,
-   monitor the pending count in preflight and pause intake if holds cannot
-   be resolved within the retention window. To enable review, append a
-   different trained administrator's ID to `CHILD_SAFETY_ADMIN_IDS` on all
-   nodes. Leave `CHILD_SAFETY_FOUNDER_ID` unchanged. Use **Team > Reports >
+   preview or decide their own review. A second trained responder is
+   required before intake. Leave `CHILD_SAFETY_FOUNDER_ID` unchanged.
+   Use **Team > Reports >
    Photo review** as that reviewer. Adding a reviewer does not grant upload
    access or release any hold. Restricted signals go directly to the
    incident procedure and cannot be approved here.
@@ -258,6 +291,15 @@ using Phase 1 if Hive is not enrolled. Never interpret an outage as clearance.
    procedures from Phase 1 in place.
 
 ## Respond immediately
+
+Reports retain the author's user ID after content deletion. Subjects cannot
+see, count or act on their own reports. For a report or media incident about
+a named responder, the service sends only a reference to another named
+responder's confirmed address. Test both directions. A missing independent
+recipient raises a delivery error; monitor retries and use the external
+escalation path immediately. Keep pager and backup inboxes independent.
+Legacy reports whose authors cannot be recovered are excluded from the app
+queue. Check preflight and triage these through restricted operations.
 
 1. Acknowledge the page in the restricted incident system. If not acknowledged
    within five minutes, escalate to backup and incident lead; escalate any

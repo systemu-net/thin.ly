@@ -126,7 +126,7 @@ class MediaAsset < ApplicationRecord
   # A skipped match check is valid only for a photo admitted under that policy.
   def valid_safety_decision?(decision)
     case moderation["review_mode"]
-    when ChildSafety::REKOGNITION_ONLY then decision == "not_run"
+    when *ChildSafety::REKOGNITION_ONLY_MODES then decision == "not_run"
     when "manual_review" then decision == "manual_review"
     when nil, *ChildSafety::HIVE_PILOT_MODES then %w[clear hold].include?(decision)
     else false
@@ -138,7 +138,7 @@ class MediaAsset < ApplicationRecord
   def trusted_for_release?
     return false unless auto_pilot? && moderation["auto_eligible"] == true
 
-    MediaStorage.pilot_profile(user, lock: true)&.feature?(:photo_auto_approval)
+    MediaStorage.auto_eligible?(user, lock: true)
   end
 
   # Where the eye goes, 0..1 from the top-left: the grid tile is cut around it
@@ -270,7 +270,7 @@ class MediaAsset < ApplicationRecord
   def record_pilot_policy
     moderation["review_mode"] = ChildSafety.pilot_mode
     # Trust granted later must not promote an earlier upload.
-    moderation["auto_eligible"] = MediaStorage.pilot_profile(user)&.feature?(:photo_auto_approval) == true if auto_pilot?
+    moderation["auto_eligible"] = MediaStorage.auto_eligible?(user) if auto_pilot?
   end
 
   def queue_approved_original

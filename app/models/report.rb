@@ -15,6 +15,7 @@
 #  reporter_id          :bigint
 #  resolved_by_id       :bigint
 #  subject_id           :bigint           not null
+#  subject_user_id      :bigint
 #
 # Indexes
 #
@@ -39,6 +40,9 @@ class Report < ApplicationRecord
   belongs_to :subject, polymorphic: true, optional: true
   belongs_to :resolved_by, class_name: "User", optional: true
 
+  before_validation(on: :create) { self.subject_user_id = subject&.user_id }
+  validates :subject_user_id, presence: true, on: :create
+
   validates :reason, inclusion: { in: REASONS }
   validates :status, inclusion: { in: STATUSES }
   validates :subject_type, inclusion: { in: SUBJECT_TYPES }
@@ -47,6 +51,8 @@ class Report < ApplicationRecord
   validates :resolution_note, length: { maximum: 2000 }
 
   scope :unresolved, -> { where(status: "open") }
+  # SQL != also excludes legacy reports where the author could not be recovered.
+  scope :independent_of, ->(user) { where.not(subject_user_id: user.id) }
 
   after_create_commit :alert_admins, if: :urgent?
 
@@ -59,6 +65,8 @@ class Report < ApplicationRecord
   def urgent? = URGENT_REASONS.include?(reason)
 
   def resolve!(by:, status:, note: nil)
+    raise ActiveRecord::RecordNotFound if subject_user_id.nil? || subject_user_id == by.id
+
     update!(status: status, resolved_by: by, resolved_at: Time.current, resolution_note: note.to_s.strip.presence)
   end
 
