@@ -9,11 +9,11 @@ attempts per creator per hour within the existing media limit.
 
 1. Leave MEDIA_VIDEO_UPLOADS_ENABLED unset. Deploy the migration, backend,
    worker and onetime together. Existing photos and avatars need no changes.
-2. Provision patched FFmpeg and ffprobe on every worker, including new EB
-   instances (the Dockerfile is not used by native EB). Require libx264,
-   AAC and PNG encoding and ImageMagick with WebP. Run as the worker user
-   with a harmless, local sample, no customer data:
+2. On native EB, look for "ready for webapp" in the deployment log on
+   every instance (see below). For the application-level check, run as
+   the worker user with the production bundle and a harmless local MP4:
 
+       export PATH="/opt/thinly-video/current:$PATH"
        VIDEO_FILE=/path/to/sample.mp4 bundle exec rails thinly:videos:check
 
 3. Verify Sidekiq consumes the video queue (one job per process), enough
@@ -26,6 +26,34 @@ attempts per creator per hour within the existing media limit.
    creator eligibility still apply. Creator Launch excludes its reviewer.
    Switching video off stops admission, processing and new approvals, not
    playback of released posts. Outstanding jobs may need retry after a pause.
+
+## Elastic Beanstalk video tools
+
+Amazon Linux 2023 application deployments, including replacement instances,
+run `.platform/hooks/predeploy/00_ffmpeg.sh` before stopping Sidekiq. This
+does not depend on the Dockerfile or enable video intake. Clean instances
+need access to the Amazon Linux repositories and outbound HTTPS to GitHub
+Releases and its asset redirects. Allow space for the archive and both the
+old and new binaries during updates (about 800 MiB plus job scratch space).
+
+The hook verifies the pinned archive and both executables, then tests a
+synthetic MP4, ffprobe, frame extraction and WebP conversion as `webapp`.
+Only a passing pair is activated. Repeat deployments recheck the local pair
+without downloading it again. A failed check aborts deployment. Sidekiq
+uses `/opt/thinly-video/current`; interactive shells need the PATH above.
+After repairing a prerequisite, redeploy the application, not just its settings.
+
+For updates, check [FFmpeg security releases](https://ffmpeg.org/security.html)
+and select a retained month-end GPL build from
+[FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds#release-retention-policy).
+Daily builds expire quickly; refresh the November 2026 pin before November
+2028 and sooner for security fixes. Verify both Linux archives against the
+release checksums, then update the tag, version, series and SHA-256 pins
+(archive, extracted ffmpeg and ffprobe per architecture). Test from the repo
+root with Docker on each target:
+
+    DOCKER_DEFAULT_PLATFORM=linux/amd64 bash deploy/creator-media/test_ffmpeg.sh
+    DOCKER_DEFAULT_PLATFORM=linux/arm64 bash deploy/creator-media/test_ffmpeg.sh
 
 ## Processing and review
 

@@ -50,7 +50,7 @@ else
     fi
   done
 fi
-export PATH="/var/app/current/bin${bundle_bin:+:$bundle_bin}:$PATH"
+export PATH="/opt/thinly-video/current:/var/app/current/bin${bundle_bin:+:$bundle_bin}:$PATH"
 
 # The bundler recorded in Gemfile.lock ("BUNDLED WITH") is what `bundle` activates. A platform upgrade
 # can ship a different one — exactly the failure above — so install the pinned version on demand rather
