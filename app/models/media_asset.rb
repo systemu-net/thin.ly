@@ -39,7 +39,10 @@
 #  fk_rails_...  (user_id => users.id) ON DELETE => cascade
 #
 class MediaAsset < ApplicationRecord
-  KINDS = %w[image].freeze
+  KINDS = %w[image video].freeze
+  VIDEO_TYPE = "video/mp4".freeze
+  MAX_VIDEO_BYTES = 100.megabytes
+  MAX_VIDEO_SECONDS = 90
   STATUSES = %w[uploading uploaded processing ready held failed].freeze
   VISIBILITIES = %w[public private].freeze
   # What the browser may send, and the reader ImageMagick should use for it.
@@ -90,8 +93,9 @@ class MediaAsset < ApplicationRecord
   validates :alt_text, length: { maximum: ALT_TEXT_LIMIT }
   validates :status, inclusion: { in: STATUSES }
   validates :visibility, inclusion: { in: VISIBILITIES }
-  validates :content_type, inclusion: { in: IMAGE_TYPES.keys }
-  validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: MAX_IMAGE_BYTES }, on: :create
+  validates :content_type, inclusion: { in: IMAGE_TYPES.keys }, unless: :video?
+  validates :content_type, inclusion: { in: [ VIDEO_TYPE ] }, if: :video?
+  validates :byte_size, numericality: { only_integer: true, greater_than: 0, less_than_or_equal_to: :size_limit }, on: :create
 
   before_validation :assign_token, on: :create
   before_create :record_pilot_policy, if: -> { ChildSafety.pilot_mode }
@@ -108,6 +112,9 @@ class MediaAsset < ApplicationRecord
       .where.not(id: Profile.where.not(cover_media_asset_id: nil).select(:cover_media_asset_id))
   }
 
+  def video? = kind == "video"
+  def size_limit = video? ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES
+  def duration_ms = variants.dig("playback", "duration_ms")
   def ready? = status == "ready"
   def held? = status == "held"
   def pilot? = moderation["review_mode"].present?
@@ -121,8 +128,9 @@ class MediaAsset < ApplicationRecord
   # worker running a different configuration.
   def processing_allowed?
     return false if ChildSafety.creator_launch? && moderation["launch_reviewer_id"] != ChildSafety.launch_reviewer_id
+    return false unless moderation["review_mode"] == ChildSafety.pilot_mode
 
-    moderation["review_mode"] == ChildSafety.pilot_mode && MediaStorage.photo_uploads_enabled?(user)
+    video? ? MediaStorage.video_uploads_enabled?(user) : MediaStorage.photo_uploads_enabled?(user)
   end
 
   # A skipped match check is valid only for a photo admitted under that policy.
@@ -149,7 +157,7 @@ class MediaAsset < ApplicationRecord
   def focal_y = crop.fetch("focal_y", 0.5).to_f.clamp(0.0, 1.0)
 
   def upload_key = "media/uploads/#{token}"
-  def variant_key(name, prefix: visibility) = "media/#{prefix}/#{token}/#{name}.webp"
+  def variant_key(name, prefix: visibility) = "media/#{prefix}/#{token}/#{name}.#{name == 'playback' ? 'mp4' : 'webp'}"
 
   # The address of one size, or nil before it exists. Private photos get a
   # short-lived signed address.
@@ -204,6 +212,7 @@ class MediaAsset < ApplicationRecord
       audit = moderation.merge("reviewed_by" => reviewer.id, "reviewed_at" => Time.current.iso8601)
       case decision
       when "allow"
+        next false if video? && (!processing_allowed? || !variants.dig("playback", "key"))
         next false if pilot? && (!processing_allowed? || !%w[ok hold].include?(moderation["rekognition_decision"]))
         next false if pilot? && !valid_safety_decision?(moderation["child_safety_decision"])
 
@@ -216,7 +225,7 @@ class MediaAsset < ApplicationRecord
           MediaSafetyCase.open!(self, ChildSafety::Signal.new(:manual, "admin-#{reviewer.id}"))
         end
         keys = variants.values.filter_map { |variant| variant["key"] }
-        update!(status: "failed", error: "This photo can't be posted on thin.ly.",
+        update!(status: "failed", error: "This #{video? ? 'video' : 'photo'} can't be posted on thin.ly.",
                 moderation: audit.merge("decision" => decision == "remove" ? "removed" : "escalated"),
                 variants: {}, placeholder: nil, dominant_color: nil)
         queue_cleanup(keys)
@@ -230,6 +239,8 @@ class MediaAsset < ApplicationRecord
   def api_json
     {
       id: id,
+      kind: kind,
+      duration_ms: duration_ms,
       status: status,
       visibility: visibility,
       width: width,

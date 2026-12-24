@@ -176,6 +176,7 @@ Rails.application.routes.draw do
         get  "posts",                  to: "public_posts#index",     as: :profile_posts
         get  "posts/:code",            to: "public_posts#show",      as: :profile_post
         post "posts/:code/view",       to: "public_posts#view",      as: :profile_post_view
+        post "posts/:code/playback",   to: "public_posts#playback"
         get  "posts/:code/qr",         to: "public_posts#qr",        as: :profile_post_qr
         get  "posts/:code/share.jpg",  to: "public_posts#share_image", as: :profile_post_share_image, format: false
         get  "highlights/:id",         to: "public_posts#highlight", as: :profile_highlight, constraints: { id: /\d+/ }
@@ -424,7 +425,7 @@ Rails.application.routes.draw do
 
   # Photos from the local folder, where there's no CDN (MediaStorage::Local).
   unless Rails.env.production?
-    get "/media-dev/*key", to: "media_dev#show", format: false, constraints: { key: %r{(public|private)/[a-z0-9]+/[a-z0-9]+\.webp} }
+    get "/media-dev/*key", to: "media_dev#show", format: false, constraints: { key: %r{(public|private)/[a-z0-9]+/([a-z0-9]+\.webp|playback\.mp4)} }
   end
 
   get "/unsafe-link", to: "static#unsafe_link", as: :unsafe_link

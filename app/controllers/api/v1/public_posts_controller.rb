@@ -17,7 +17,7 @@ module Api
 
       skip_before_action :verify_authenticity_token
       before_action :set_profile
-      before_action :set_post, only: %i[show view share_image]
+      before_action :set_post, only: %i[show view playback share_image]
       before_action :set_linked_post, only: :qr
 
       VIEWS_PER_MINUTE = 120
@@ -54,6 +54,22 @@ module Api
         return head :no_content unless RequestThrottle.allow?("posts:view:#{request.remote_ip}", limit: VIEWS_PER_MINUTE, period: 60)
 
         PostViews.record(@post, visitor: "#{request.remote_ip}|#{request.user_agent}")
+        head :no_content
+      end
+
+      def playback
+        return head :not_found unless access.can_see?(@post)
+        return head :no_content if current_user&.id == @profile.user_id || BotDetector.bot?(request.user_agent)
+        return head :too_many_requests unless RequestThrottle.allow?("posts:playback:#{request.remote_ip}", limit: VIEWS_PER_MINUTE, period: 60)
+
+        video = @post.photos.first
+        return head :not_found unless video&.video? && video.ready? && video.id.to_s == params[:media_id].to_s
+
+        event = params[:event].to_s
+        session_id = params[:playback_id].to_s
+        return head :unprocessable_content unless %w[play complete].include?(event) && session_id.match?(/\A[a-zA-Z0-9-]{16,64}\z/)
+
+        PostViews.record_playback(@post, video, session_id, event)
         head :no_content
       end
 

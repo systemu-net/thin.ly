@@ -11,6 +11,25 @@ module PostViews
 
   KEY_TTL = 2.days.to_i
 
+  # Accept each play once and only count completions of a matching start.
+  # No user identity is stored; the browser generates a fresh id per replay.
+  def record_playback(post, video, session_id, event)
+    return unless defined?($redis) && $redis
+
+    key = "video:play:#{video.id}:#{session_id}"
+    if event == "play"
+      return unless $redis.incrby(key, 1) == 1
+
+      $redis.expire(key, 1.hour.to_i)
+      $redis.setex("#{key}:active", 1.hour.to_i, "1")
+    else
+      return unless $redis.getdel("#{key}:active")
+    end
+    PostDailyStat.add_playback!(post, event)
+  rescue Redis::BaseError => e
+    Rails.logger.warn("[PostViews] playback unavailable: #{e.class}")
+  end
+
   def record(post, visitor:)
     PostDailyStat.add_view!(post, unique_viewers: unique_viewers_today(post, visitor))
   end

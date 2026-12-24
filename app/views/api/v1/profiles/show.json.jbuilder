@@ -3,6 +3,7 @@ json.partial! "api/v1/profiles/profile_core", profile: @profile
 
 json.is_owner true
 json.photo_uploads_enabled MediaStorage.photo_uploads_enabled?(current_user)
+json.video_uploads_enabled MediaStorage.video_uploads_enabled?(current_user)
 json.merge! @profile.cover_owner_json
 
 json.privacy do

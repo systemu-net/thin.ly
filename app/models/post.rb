@@ -131,7 +131,7 @@ class Post < ApplicationRecord
       save!
       ensure_link!
     end
-    PostAltTextJob.perform_later(id) if photos.any? { |photo| photo.alt_text.blank? }
+    PostAltTextJob.perform_later(id) if photos.any? { |photo| !photo.video? && photo.alt_text.blank? }
     MemberPostEmailJob.perform_later(id) if members_only? && members_notified_at.nil?
     self
   end
@@ -140,7 +140,7 @@ class Post < ApplicationRecord
   # through short-lived signed addresses; everyone else's under public ones.
   def place_photos!
     target = members_only? ? "private" : "public"
-    photos.each { |photo| photo.move_to!(target) }
+    photos.each { |photo| photo.move_to!(photo.video? && !published? ? "private" : target) }
   end
 
   def schedule!(at)
@@ -207,6 +207,8 @@ class Post < ApplicationRecord
 
   # Text can stand alone, but never bypass review of an attached photo.
   def content_problem(list = photos.to_a)
+    return "A video must be the only attachment." if list.size > 1 && list.any?(&:video?)
+    return "This video is waiting for review." if list.any? { |item| item.video? && item.held? }
     return "Write a post or add a photo." if list.empty? && caption.blank?
     return "A post can have up to #{MAX_PHOTOS} photos." if list.size > MAX_PHOTOS
     return "A photo is waiting for a review before it can be posted." if list.any?(&:held?)

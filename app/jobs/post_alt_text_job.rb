@@ -9,7 +9,7 @@ class PostAltTextJob < ApplicationJob
     post = Post.find_by(id: post_id)
     return unless post && PostCopilot.configured?
 
-    missing = post.photos.select { |photo| photo.ready? && photo.alt_text.blank? }
+    missing = post.photos.select { |photo| !photo.video? && photo.ready? && photo.alt_text.blank? }
     return if missing.empty?
 
     PostCopilot.new(user: post.user).describe(missing).each do |asset_id, text|

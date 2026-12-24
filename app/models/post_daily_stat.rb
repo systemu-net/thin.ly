@@ -21,6 +21,15 @@
 class PostDailyStat < ApplicationRecord
   belongs_to :post
 
+  def self.add_playback!(post, event)
+    column = { "play" => :video_plays, "complete" => :video_completions }.fetch(event)
+    upsert_all(
+      [ { post_id: post.id, date: Date.current, column => 1 } ],
+      unique_by: %i[post_id date],
+      on_duplicate: Arel.sql("#{column} = post_daily_stats.#{column} + 1, updated_at = EXCLUDED.updated_at")
+    )
+  end
+
   # Adds a view to today's row, making the row if this is the first.
   #
   # `unique_viewers` is the day's count of distinct viewers so far (PostViews,
