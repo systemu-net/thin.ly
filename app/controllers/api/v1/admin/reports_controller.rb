@@ -36,7 +36,7 @@ module Api
           status = params[:status].to_s
           return render json: { error: "Status must be open, actioned or dismissed." }, status: :unprocessable_content unless Report::STATUSES.include?(status)
 
-          Report.transaction do
+          Report.transaction do |transaction|
             report.lock!
             if ActiveModel::Type::Boolean.new.cast(params[:make_page_private]) && report.subject.is_a?(Profile)
               profile = report.subject
@@ -45,8 +45,16 @@ module Api
             # Phase 4: acting on a reported comment takes it down for everyone.
             PostComments.remove!(report.subject, by: current_user) if status == "actioned" && report.subject.is_a?(Comment)
             if status == "actioned" && report.subject.is_a?(Post)
-              report.subject.lock!
-              report.subject.archive! if report.subject.published?
+              post = report.subject
+              post.lock!
+              post.archive! if post.published?
+              # Storage changes can't roll back with the report. Reapplying an
+              # action also retries placement for an already archived video.
+              if post.archived?
+                transaction.after_commit do
+                  post.photos.where(kind: "video").each { |clip| clip.move_to!("private") }
+                end
+              end
             end
             report.resolve!(by: current_user, status: status, note: params[:note])
           end

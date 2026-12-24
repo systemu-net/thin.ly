@@ -1,6 +1,8 @@
 require "rails_helper"
 
 RSpec.describe "Native videos", type: :request do
+  include AuthHelpers
+
   let(:profile) { make_poster }
   let(:creator) { profile.user }
   let(:headers) { { "Authorization" => "Bearer #{ApiKey.generate!(user: creator, name: 'clips').plaintext}" } }
@@ -72,6 +74,55 @@ RSpec.describe "Native videos", type: :request do
                  format: { duration: "90.1", tags: { major_brand: "isom" } } }
     expect(service).to receive(:run).once.with("ffprobe", any_args).and_return(metadata.to_json)
     expect { service.call }.to raise_error(MediaPipeline::Unreadable)
+  end
+
+  it "normalizes anamorphic pixels without stretching playback or poster frames" do
+    skip "FFmpeg unavailable" unless system("ffmpeg", "-version", out: File::NULL, err: File::NULL)
+
+    source = dir.join("anamorphic.mp4").to_s
+    system("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=720x576:duration=1",
+      "-vf", "setsar=16/15", "-c:v", "libx264", source, exception: true)
+    playback, frames = VideoTranscoder.new(source, dir).call
+    [ playback.fetch("path"), frames.first ].each do |file|
+      fields = "stream=width,height,sample_aspect_ratio,display_aspect_ratio"
+      stream = JSON.parse(IO.popen([ "ffprobe", "-v", "error", "-show_entries", fields, "-of", "json", file ], &:read)).fetch("streams").sole
+      expect(stream).to include("sample_aspect_ratio" => "1:1", "display_aspect_ratio" => "4:3")
+      expect(stream.values_at("width", "height").max).to be <= 1280
+    end
+  end
+
+  it "withdraws public playback and posters after a moderator takes a reported video down" do
+    item = publish_post(profile, photos: 0)
+    clip = ready_photo(creator, post: item, kind: "video", content_type: "video/mp4")
+    clip.update!(variants: clip.variants.merge("playback" => { "key" => clip.variant_key("playback") }))
+    keys = clip.variants.values.pluck("key")
+    store = MediaStorage.backend
+    keys.each { |key| store.write(key, "test content") }
+    public_url = clip.url("playback")
+    report = Report.create!(subject: item, reason: "spam")
+    admin = create(:user, role: "admin")
+    path = "/api/v1/admin/reports/#{report.id}"
+    Report.transaction(requires_new: true) do
+      patch path, params: { status: "actioned" }, headers: auth_headers(admin), as: :json
+      expect(response).to have_http_status(:ok)
+      expect(item.reload).to be_archived
+      raise ActiveRecord::Rollback
+    end
+    expect(item.reload).to be_published
+    expect(clip.reload).not_to be_private
+    expect(keys.map { |key| store.head(key) }).to all(be_present)
+    expect(store).to receive(:invalidate).with(match_array(keys)).once
+
+    patch path, params: { status: "actioned" }, headers: auth_headers(admin), as: :json
+    expect(response).to have_http_status(:ok)
+    expect(item.reload).to be_archived
+    expect(clip.reload).to be_private
+    expect(clip.variants.values.pluck("key")).to all(start_with("media/private/"))
+    expect(keys.map { |key| store.head(key) }).to all(be_nil)
+    get public_url
+    expect(response).to have_http_status(:not_found)
+    get clip.url("playback")
+    expect(response.body).to eq("test content")
   end
 
   it "disallows mixed carousels and videos as covers" do

@@ -18,7 +18,10 @@ class VideoTranscoder
 
     probe(@source)
     output = File.join(@dir, "playback.mp4")
-    scale = "scale='min(iw,#{MAX_EDGE})':'min(ih,#{MAX_EDGE})':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
+    # dar includes the input pixel aspect ratio. Fit the displayed picture
+    # inside the limit, then round both dimensions to even pixels for H.264.
+    height = "min(ih,#{MAX_EDGE}/max(1,dar))"
+    scale = "scale='max(2,2*round(#{height}*dar/2))':'max(2,2*round(#{height}/2))',setsar=1"
     run("ffmpeg", "-nostdin", "-xerror", *INPUT, "-i", @source,
         "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
         "-t", (MediaAsset::MAX_VIDEO_SECONDS + 1).to_s, "-vf", scale, "-fpsmax", "30",
