@@ -4,6 +4,8 @@ abort "Apply the media safety migration first." unless MediaSafetyCase.table_exi
 
 missing = ChildSafety.blockers
 missing << "Rekognition" unless MediaModeration.current.is_a?(MediaModeration::Rekognition)
+puts "Rekognition attempts this UTC month: #{RekognitionUsage.used} / #{RekognitionUsage.attempt_limit}"
+missing << "REKOGNITION_MONTHLY_BUDGET_USD invalid, zero or exhausted" unless RekognitionUsage.available?
 recovery = Sidekiq::Cron::Job.find("media_safety_recovery")
 unless recovery&.enabled? && recovery.klass == "MediaSafetyRecoveryJob" && recovery.cron == "*/2 * * * *"
   missing << "media_safety_recovery schedule"

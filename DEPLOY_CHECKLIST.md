@@ -349,6 +349,8 @@ and an HTTPS-only policy are in place. CORS allows `https://thin.ly` to PUT,
 GET and HEAD with `Content-Type`, `If-None-Match` and `x-amz-*`. The production app can upload,
 read signed URLs, copy and delete there. Unsigned reads are denied.
 
+Apply the [shared S3 and CloudFront spending controls](deploy/creator-media/SPENDING.md)
+before expanding access. The Rekognition counter is independent.
 For the existing S3 setup, leave **all** `MEDIA_CDN_*` variables unset.
 `MediaStorage::S3` signs both kinds of reads. The CDN steps below are for
 a future migration, not required for this path. Don't apply the combined
@@ -366,6 +368,12 @@ settings in C8 to roll out media alone.
 
 2. Before setting `MEDIA_BUCKET`, run the [moderation check](deploy/creator-media/check_moderation.rb)
    on each instance. It uses the same environment file and user as Sidekiq.
+   Apply the `create_rekognition_usages` migration first. Keep intake off and
+   drain older workers until every instance uses the same database, region
+   (`us-east-1`) and `REKOGNITION_MONTHLY_BUDGET_USD` (default `1000`).
+   For a mid-month rollout allow only the remaining whole dollars this month.
+   The new counter starts at zero and cannot see earlier AWS charges.
+   Each run of the moderation check spends one attempt.
    From the deployed repo root (or supply the check on standard input):
 
    ```bash
@@ -384,7 +392,7 @@ settings in C8 to roll out media alone.
 3. Once the gated build is deployed, stage storage with intake **closed**:
 
    ```bash
-   eb setenv -e Thinly-env MEDIA_UPLOADS_ENABLED=false MEDIA_BUCKET=thinly-creator-media-prod-e-kqxbqamttp MEDIA_REGION=us-east-1 MEDIA_MODERATION=rekognition
+   eb setenv -e Thinly-env MEDIA_UPLOADS_ENABLED=false MEDIA_BUCKET="${MEDIA_BUCKET:?Set the creator bucket}" MEDIA_REGION=us-east-1 MEDIA_MODERATION=rekognition REKOGNITION_MONTHLY_BUDGET_USD="${REKOGNITION_MONTHLY_BUDGET_USD:-1000}"
    ```
 
    Restart Sidekiq on every instance. Check the runbook and
@@ -414,6 +422,8 @@ settings in C8 to roll out media alone.
    remain a separate rollout. Keep the bucket when rolling back flags.
 
 #### Optional CloudFront deployment
+
+See the [CloudFront Pro access guide](deploy/creator-media/CLOUDFRONT_ACCESS.md) for setup and runtime IAM policies.
 
 Post photos and cover photos need storage of their own. Until `MEDIA_BUCKET` is
 set, production refuses photo uploads with "Photos are being switched on…".
@@ -780,7 +790,17 @@ D1.
 
 **After a week of real traffic**
 - Team → Page speed, on phones.
-- The Rekognition line on the AWS bill: about $1 per 1,000 photos.
+- Compare the [AWS Rekognition bill](https://aws.amazon.com/rekognition/pricing/)
+  with the attempt count in `check_safety.rb`. The shared counter allows
+  1,000 attempts per budget dollar per UTC calendar month. A photo takes one
+  attempt, a 90-second clip up to 45. Job retries consume new attempts.
+  SDK retries are off. Timeouts and failures keep their reservations.
+  At exhaustion, new uploads and imports pause. Unfinished media that cannot
+  be fully checked fails privately and must be uploaded again. Already checked
+  media remains reviewable. Raising the limit preserves this month's count.
+  Check pricing before changing regions or rates, and reconcile usage before
+  resuming workers after a database restore. This covers thin.ly moderation
+  calls only. Keep billing alerts for other usage, taxes and rate changes.
 
 ## J. Move thin.ly to its own Stripe account
 
@@ -1171,6 +1191,7 @@ LevelCode's sign-in callback is then
 | `CUSTOM_DOMAIN_DISTRIBUTION_ID`, `CUSTOM_DOMAIN_CONNECTION_GROUP_ID`, `CUSTOM_DOMAIN_TARGET`, `CUSTOM_DOMAIN_IPS` | G5 | from `edge:setup` | Own domains (CUSTOM_DOMAINS.md). |
 | `MEDIA_REGION` | Required for the pilot | `us-east-1` | Also Rekognition's region. |
 | `MEDIA_MODERATION` | C6 | `rekognition` | Production rejects `off` and unknown values. |
+| `REKOGNITION_MONTHLY_BUDGET_USD` | Before C6 checks | `1000` | Whole USD across workers. Defaults to 1,000. Zero, blank or invalid values block scans. |
 | `SUPPORT_APP_HOST` | Leave unset | — | Where people land after Stripe. Defaults to `DEV_HOST`. |
 | `SALES_GOAL_ARR`, `SALES_GOAL_DATE`, `EARNING_PAGES_GOAL` | Optional | defaults `1000000`, `2027-11-30`, `20000` | Goals shown in the sales cockpit. |
 | `UPLOADS_STORAGE` | Never in production | — | Development only. |

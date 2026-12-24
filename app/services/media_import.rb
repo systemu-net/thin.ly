@@ -72,6 +72,7 @@ class MediaImport
 
   def call
     raise Error, "Photos aren't switched on here yet." unless MediaStorage.photo_uploads_enabled?(user)
+    raise Error, RekognitionUsage::PAUSED if Rails.env.production? && !RekognitionUsage.available?
 
     Tempfile.create([ "media-import", ".bin" ], binmode: true) do |file|
       @deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + DEADLINE

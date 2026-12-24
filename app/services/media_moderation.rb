@@ -49,7 +49,12 @@ module MediaModeration
     end
 
     def check(path)
-      response = client.detect_moderation_labels(image: { bytes: jpeg(path) }, min_confidence: 50)
+      bytes = jpeg(path)
+      unless client.config.region == "us-east-1"
+        raise ChildSafety::Unavailable, "Rekognition budget requires us-east-1 pricing"
+      end
+      RekognitionUsage.reserve!
+      response = client.detect_moderation_labels(image: { bytes: bytes }, min_confidence: 50)
       unless response.moderation_labels.is_a?(Array) && response.moderation_model_version.present?
         raise ChildSafety::Unavailable, "Incomplete Rekognition result"
       end
@@ -69,7 +74,11 @@ module MediaModeration
     private
 
     def client
-      @client ||= Aws::Rekognition::Client.new(region: ENV["MEDIA_REGION"].presence || S3Uploads.region.presence || "us-east-1")
+      # Sidekiq retries pass through the counter again. SDK retries would bypass it.
+      @client ||= Aws::Rekognition::Client.new(
+        region: ENV["MEDIA_REGION"].presence || S3Uploads.region.presence || "us-east-1",
+        retry_mode: "standard", max_attempts: 1
+      )
     end
 
     def jpeg(path)

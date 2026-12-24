@@ -1,5 +1,5 @@
-# Run with Rails on an EB instance as the worker user. No customer files,
-# database writes or S3 uploads. One Rekognition request per run.
+# Run with Rails on an EB instance as the worker user. No customer files
+# or S3 uploads. Each run consumes one attempt from the shared database counter.
 abort "Run on the production worker." unless Rails.env.production?
 checker = MediaModeration.current
 abort "Expected Rekognition, not #{checker.class}." unless checker.is_a?(MediaModeration::Rekognition)
@@ -13,6 +13,8 @@ Dir.mktmpdir("media-check") do |dir|
   end
   result = checker.check(path)
   abort "The synthetic sample was not accepted." unless result[:decision] == :ok
+rescue RekognitionUsage::Exhausted
+  abort "Rekognition monthly budget is invalid, zero or exhausted."
 rescue Aws::Rekognition::Errors::AccessDeniedException
   abort "AccessDenied: the production worker needs rekognition:DetectModerationLabels. Keep uploads disabled."
 end

@@ -1,0 +1,118 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CheckExistingMediaResources",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:ListDistributions",
+        "cloudfront:ListOriginAccessControls",
+        "cloudfront:ListPublicKeys",
+        "cloudfront:ListKeyGroups",
+        "cloudfront:ListResponseHeadersPolicies",
+        "cloudfront:ListCachePolicies",
+        "cloudfront:GetPublicKey",
+        "cloudfront:GetKeyGroup",
+        "wafv2:ListWebACLs",
+        "pricingplanmanager:ListSubscriptions",
+        "pricingplanmanager:GetSubscription"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PrepareFlatRateSubscription",
+      "Effect": "Allow",
+      "Action": "pricingplanmanager:CreateSubscription",
+      "Resource": "*"
+    },
+    {
+      "Sid": "CreateMediaAccessAndCors",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:CreateOriginAccessControl",
+        "cloudfront:CreatePublicKey",
+        "cloudfront:CreateKeyGroup",
+        "cloudfront:CreateResponseHeadersPolicy"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "CreateTaggedMediaDistribution",
+      "Effect": "Allow",
+      "Action": "cloudfront:CreateDistribution",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": { "aws:RequestTag/Project": "thinly-creator-media" }
+      }
+    },
+    {
+      "Sid": "TagMediaDistribution",
+      "Effect": "Allow",
+      "Action": "cloudfront:TagResource",
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:distribution/*",
+      "Condition": {
+        "StringEquals": { "aws:RequestTag/Project": "thinly-creator-media" },
+        "ForAllValues:StringEquals": { "aws:TagKeys": ["Project"] }
+      }
+    },
+    {
+      "Sid": "VerifyMediaDistribution",
+      "Effect": "Allow",
+      "Action": [
+        "cloudfront:GetDistribution",
+        "cloudfront:GetDistributionConfig",
+        "cloudfront:ListTagsForResource",
+        "cloudfront:CreateInvalidation",
+        "cloudfront:GetInvalidation"
+      ],
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:distribution/*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Project": "thinly-creator-media" }
+      }
+    },
+    {
+      "Sid": "CreateRequiredGlobalWebAcl",
+      "Effect": "Allow",
+      "Action": ["wafv2:CreateWebACL", "wafv2:GetWebACL"],
+      "Resource": "arn:aws:wafv2:us-east-1:ACCOUNT_ID:global/webacl/thinly-creator-media/*"
+    },
+    {
+      "Sid": "ConfigureCreatorBucketOriginAndMetrics",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketPolicyStatus",
+        "s3:GetMetricsConfiguration",
+        "s3:PutMetricsConfiguration"
+      ],
+      "Resource": "arn:aws:s3:::MEDIA_BUCKET"
+    },
+    {
+      "Sid": "CreateMediaSigningSecret",
+      "Effect": "Allow",
+      "Action": ["secretsmanager:CreateSecret", "secretsmanager:DescribeSecret"],
+      "Resource": "arn:aws:secretsmanager:us-east-1:ACCOUNT_ID:secret:thinly/media-cdn-private-key-??????"
+    },
+    {
+      "Sid": "IdentifyInstanceRole",
+      "Effect": "Allow",
+      "Action": "iam:GetInstanceProfile",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:instance-profile/INSTANCE_PROFILE"
+    },
+    {
+      "Sid": "ConfigureThinlyEnvironment",
+      "Effect": "Allow",
+      "Action": "elasticbeanstalk:UpdateEnvironment",
+      "Resource": "arn:aws:elasticbeanstalk:us-east-1:ACCOUNT_ID:environment/thinly/Thinly-env"
+    },
+    {
+      "Sid": "VerifySharedMediaBudget",
+      "Effect": "Allow",
+      "Action": "budgets:ViewBudget",
+      "Resource": "arn:aws:budgets::ACCOUNT_ID:budget/thinly-s3-cloudfront-monthly"
+    }
+  ]
+}

@@ -48,6 +48,9 @@ class MediaPipeline
 
   def call
     raise ChildSafety::Unavailable, "Photo processing paused" unless asset.processing_allowed?
+    if moderation.is_a?(MediaModeration::Rekognition) && !RekognitionUsage.available?
+      raise RekognitionUsage::Exhausted, RekognitionUsage::PAUSED
+    end
 
     asset.update!(status: "processing", error: nil)
     Dir.mktmpdir("media") do |dir|
@@ -55,6 +58,9 @@ class MediaPipeline
       storage.download(asset.upload_key, to: source)
       if asset.video?
         playback, samples = VideoTranscoder.new(source, dir).call
+        if moderation.is_a?(MediaModeration::Rekognition) && !RekognitionUsage.available?(samples.size)
+          raise RekognitionUsage::Exhausted, RekognitionUsage::PAUSED
+        end
         frames = samples.map.with_index do |sample, i|
           path = File.join(dir, "sample#{i}.webp")
           make_master(sample, "png", path)
@@ -153,8 +159,11 @@ class MediaPipeline
 
     # Deletion recorded the cleanup; don't create variants or remove evidence.
     nil
-  rescue Unreadable, MiniMagick::Error, MiniMagick::Invalid => e
-    message = e.is_a?(Unreadable) ? e.message : "We couldn't process this photo. It may be damaged or too large."
+  rescue Unreadable, RekognitionUsage::Exhausted, MiniMagick::Error, MiniMagick::Invalid => e
+    message = case e
+    when Unreadable, RekognitionUsage::Exhausted then e.message
+    else "We couldn't process this photo. It may be damaged or too large."
+    end
     Rails.logger.info("[media #{asset.id}] failed: #{e.class}")
     asset.update!(status: "failed", error: message)
     storage.delete(asset.upload_key)

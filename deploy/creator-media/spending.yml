@@ -1,0 +1,203 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Combined monthly S3 and CloudFront alerts and automatic suspension of direct signed creator media transfers in us-east-1.
+Parameters:
+  MediaBucket:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]'
+  SignerArn:
+    Type: String
+    Description: IAM role or user whose credentials sign MediaStorage S3 URLs, including any IAM path.
+    AllowedPattern: 'arn:aws:iam::[0-9]{12}:(role|user)/[a-zA-Z0-9+=,.@_/-]+'
+  AlertEmail:
+    Type: String
+    AllowedPattern: '[^@ ]+@[^@ ]+'
+  MonthlyUSD:
+    Type: Number
+    Default: 1000
+    MinValue: 1
+  BurstBytes:
+    Type: Number
+    Description: Pause after this many downloaded bytes within one five-minute period.
+    Default: 100000000000
+    MinValue: 1
+
+Resources:
+  SuspendTransfers:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      Description: Block browser GETs and PUTs signed by the media signer without affecting worker SDK calls.
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Action: [s3:GetObject, s3:GetObjectVersion, s3:PutObject]
+            Resource: !Sub 'arn:aws:s3:::${MediaBucket}/media/*'
+            Condition:
+              StringEquals:
+                s3:authType: REST-QUERY-STRING
+
+  PauseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: AttachOnlyMediaDeny
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [iam:AttachRolePolicy, iam:AttachUserPolicy]
+                Resource: !Ref SignerArn
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN: !Ref SuspendTransfers
+              - Effect: Allow
+                Action: budgets:ViewBudget
+                Resource: !Sub 'arn:aws:budgets::${AWS::AccountId}:budget/thinly-s3-cloudfront-monthly'
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt PauseLogs.Arn
+
+  PauseLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-pause'
+      RetentionInDays: 14
+
+  Pause:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-pause'
+      Runtime: python3.13
+      Role: !GetAtt PauseRole.Arn
+      Handler: index.handler
+      Timeout: 30
+      Environment:
+        Variables:
+          SIGNER: !Ref SignerArn
+          POLICY: !Ref SuspendTransfers
+          ACCOUNT: !Ref AWS::AccountId
+          ALARM: !Sub 'arn:aws:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-burst'
+          BUDGET: !Ref CombinedBudget
+      Code:
+        ZipFile: |
+          import boto3, os
+          from decimal import Decimal
+
+          def handler(event, context):
+              if event.get("source") == "aws.events":
+                  budget = boto3.client("budgets").describe_budget(
+                      AccountId=os.environ["ACCOUNT"], BudgetName=os.environ["BUDGET"]
+                  )["Budget"]
+                  used = Decimal(budget["CalculatedSpend"]["ActualSpend"]["Amount"])
+                  if used <= Decimal(budget["BudgetLimit"]["Amount"]) * Decimal("0.80"):
+                      return
+              elif (event.get("alarmArn") != os.environ["ALARM"] or
+                    event["alarmData"]["state"]["value"] != "ALARM"):
+                  raise ValueError("Unexpected trigger")
+              signer = os.environ["SIGNER"]
+              name = signer.rsplit("/", 1)[1]
+              iam = boto3.client("iam")
+              policy = os.environ["POLICY"]
+              if signer.split(":", 5)[5].startswith("role/"):
+                  iam.attach_role_policy(RoleName=name, PolicyArn=policy)
+              else:
+                  iam.attach_user_policy(UserName=name, PolicyArn=policy)
+              print("Attached the direct media transfer deny policy")
+
+  CheckBudget:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(15 minutes)
+      Targets:
+        - Id: CheckActualSpend
+          Arn: !GetAtt Pause.Arn
+  AllowBudgetCheck:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Pause
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt CheckBudget.Arn
+  AllowBurst:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref Pause
+      Action: lambda:InvokeFunction
+      Principal: lambda.alarms.cloudwatch.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub 'arn:aws:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-burst'
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+  PauseError:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref Pause
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertTopic]
+  Burst:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: AllowBurst
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-burst'
+      AlarmDescription: S3 creator downloads spiked. Check the pause function and verify signed transfers are denied.
+      Namespace: AWS/S3
+      MetricName: BytesDownloaded
+      Dimensions:
+        - Name: BucketName
+          Value: !Ref MediaBucket
+        - Name: FilterId
+          Value: ThinlyMedia
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref BurstBytes
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!GetAtt Pause.Arn, !Ref AlertTopic]
+  CombinedBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: thinly-s3-cloudfront-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyUSD, Unit: USD }
+        CostFilters:
+          Service: [Amazon Simple Storage Service, Amazon CloudFront, CloudFront Flat-Rate Plans]
+        CostTypes:
+          IncludeCredit: false
+          IncludeRefund: false
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers:
+            - { SubscriptionType: EMAIL, Address: !Ref AlertEmail }
+Outputs:
+  PausePolicyArn:
+    Value: !Ref SuspendTransfers
+  SigningPrincipal:
+    Value: !Ref SignerArn
