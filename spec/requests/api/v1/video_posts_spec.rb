@@ -41,12 +41,24 @@ RSpec.describe "Native videos", type: :request do
     expect(json).to include("can_post" => false, "max_seconds" => 90)
     build, promo = json["templates"]
     expect(build).to include("id" => "build", "destination" => "thin.ly/@maria")
+    expect(build).not_to have_key("tagline")
     expect(promo).to include("id" => "promo", "destination" => "thin.ly", "example" => "thin.ly/@maria")
+    expect(promo).to include("tagline" => "You create. thin.ly takes care of the rest.", "closing" => "Create your page")
     [ build, promo ].each do |template|
       expect(template["qr"].size).to be >= 21
       expect(template["qr"]).to all(match(/\A[01]{#{template["qr"].size}}\z/))
     end
     expect(creator.media_assets).to be_empty
+  end
+
+  it "personalizes automatic video drafts without promoting unpublished or private pages" do
+    profile.update!(display_name: "IronVane", published_at: nil)
+    get "/api/v1/posts/studio", headers: headers, as: :json
+    expect(json["automatic"]).to include("title" => "IronVane", "outro" => false)
+    profile.update!(published_at: Time.current, privacy: profile.privacy.merge("is_public" => false))
+    expect(VideoStudio.for(profile)[:automatic][:outro]).to be(false)
+    profile.update!(privacy: profile.privacy.merge("is_public" => true, "allow_follow" => false))
+    expect(VideoStudio.for(profile)[:automatic]).to include(outro: true, closing: "Visit my page")
   end
 
   it "keeps the vertical aspect on Studio posts without allowing held videos to publish" do

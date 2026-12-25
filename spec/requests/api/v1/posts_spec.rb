@@ -417,6 +417,26 @@ RSpec.describe "Posts (studio)", type: :request do
       expect(creator.copilot_runs.last.kind).to eq("alt_text")
     end
 
+    it "returns only known creative hints with the same free description, for ready owned photos" do
+      held = ready_photo(creator, status: "held")
+      theirs = ready_photo(create(:user))
+      another = ready_photo(creator)
+      copilot = fake_copilot(photos: [
+        { number: 2, alt_text: "A cup", subject: "unknown-category" },
+        { number: 1, alt_text: "A game screen", subject: "gameplay" }
+      ])
+      allow(PostCopilot).to receive(:new).and_return(copilot)
+      expect(copilot).to receive(:images).with([ photo, another ]).once.and_call_original
+
+      post "/api/v1/posts/describe", params: { photo_ids: [ held.id, theirs.id, photo.id, another.id ] },
+           headers: auth_headers(creator), as: :json
+
+      expect(response.parsed_body["subjects"]).to eq(photo.id.to_s => "gameplay")
+      expect(response.parsed_body["alt_texts"]).to eq(photo.id.to_s => "A game screen", another.id.to_s => "A cup")
+      expect(creator.copilot_runs.pluck(:kind)).to eq([ "alt_text" ])
+      expect(PlanEntitlements.used(creator, :ai_runs)).to eq(0)
+    end
+
     it "writes a caption with tags, as one AI run" do
       allow(PostCopilot).to receive(:new).and_return(fake_copilot(caption: "Fresh noodles tonight.", tags: [ "#Ramen", "noodles!", "1st" ]))
 

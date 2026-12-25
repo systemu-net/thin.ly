@@ -139,8 +139,11 @@ module Api
           return render json: { error: "That's a lot of photos for now. Try again in a while." }, status: :too_many_requests
         end
 
-        alt_texts = PostCopilot.new(user: current_user).describe(own_photos)
-        render json: { alt_texts: alt_texts.transform_keys(&:to_s), available: true }
+        subjects = {}
+        alt_texts = PostCopilot.new(user: current_user).describe(own_photos) do |id, subject|
+          subjects[id] = subject
+        end
+        render json: { alt_texts: alt_texts, subjects: subjects, available: true }
       rescue PostCopilot::Unavailable => e
         render json: { error: e.message, available: true }, status: :service_unavailable
       end
