@@ -55,7 +55,7 @@ class Post < ApplicationRecord
   # Who may comment (phase 4): anyone signed in, supporters and members, or
   # nobody.
   COMMENTS_MODES = %w[everyone supporters off].freeze
-  ASPECTS = %w[4:5 1:1 1.91:1].freeze
+  ASPECTS = %w[4:5 1:1 1.91:1 9:16].freeze
   MAX_PHOTOS = 10
   MAX_PINNED = 3
   CAPTION_LIMIT = 2200

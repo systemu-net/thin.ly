@@ -5,6 +5,31 @@ Limit: 100 MiB, 90 seconds, H.264 or HEVC, one video stream and optionally
 one audio stream, up to 4096 x 2160 pixels (or portrait). Ten video upload
 attempts per creator per hour within the existing media limit.
 
+## thin.ly Studio
+
+Open Studio in an empty New post composer. Build in Public ends with a QR
+code for the signed-in creator; Promote thin.ly links to thin.ly. Both
+can export as-is. Adding media replaces the initial graphic scenes.
+The timeline lives in the browser, not in saved post drafts. Download the
+finished MP4 or choose **Use in post** before leaving the editor.
+
+- Up to 10 clips and 250 MiB total: MP4 (100 MiB, 10 minutes, up to 4K)
+  or JPEG, PNG and WebP (25 MiB, 40 megapixels each).
+- Export: 720 x 1280 (9:16), 30 fps H.264, optional AAC. The timeline
+  allows 90 seconds, or 89.9 with unmuted video to allow for audio padding.
+  Export requires HTTPS or localhost and browser WebCodecs encoding
+  support. Mute all clips to export without AAC.
+- Deploy the Rails endpoint and 9:16 support before updating onetime.
+  No new flag or migration. Authenticated creators with posts enabled get
+  templates and upload eligibility from `GET /api/v1/posts/studio`. Source
+  files stay local. Only **Use in post** uploads the result, through the
+  existing video checks and moderation. It does not publish the post.
+
+To test, combine an IronVane gameplay MP4 and a still, trim and reorder
+them, then download both that video and the standalone thin.ly promo.
+Check each closing QR destination and run the integration suite below
+with `IRONVANE_VIDEO_DIR` set to the directory of exported MP4s.
+
 ## Production rollout
 
 1. Leave MEDIA_VIDEO_UPLOADS_ENABLED unset. Deploy the migration, backend,

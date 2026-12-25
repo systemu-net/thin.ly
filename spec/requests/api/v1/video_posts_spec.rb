@@ -31,6 +31,36 @@ RSpec.describe "Native videos", type: :request do
     MediaAsset.find(id)
   end
 
+  it "personalizes Studio only for the authenticated creator, even in download-only mode" do
+    get "/api/v1/posts/studio", as: :json
+    expect(response).to have_http_status(:unauthorized)
+    allow(MediaStorage).to receive(:video_uploads_enabled?).with(creator).and_return(false)
+    get "/api/v1/posts/studio?handle=other", headers: headers, as: :json
+    expect(response).to have_http_status(:ok)
+    expect(response.headers["Cache-Control"]).to include("no-store")
+    expect(json).to include("can_post" => false, "max_seconds" => 90)
+    build, promo = json["templates"]
+    expect(build).to include("id" => "build", "destination" => "thin.ly/@maria")
+    expect(promo).to include("id" => "promo", "destination" => "thin.ly", "example" => "thin.ly/@maria")
+    [ build, promo ].each do |template|
+      expect(template["qr"].size).to be >= 21
+      expect(template["qr"]).to all(match(/\A[01]{#{template["qr"].size}}\z/))
+    end
+    expect(creator.media_assets).to be_empty
+  end
+
+  it "keeps the vertical aspect on Studio posts without allowing held videos to publish" do
+    clip = ready_photo(creator, kind: "video", content_type: "video/mp4", status: "held", width: 720, height: 1280)
+    body = { aspect: "9:16", photo_ids: [ clip.id ], status: "published" }
+    post "/api/v1/posts", params: body, headers: headers, as: :json
+    expect(response.status).to eq(422)
+    expect(clip.reload.post_id).to be_nil
+    clip.update!(status: "ready")
+    post "/api/v1/posts", params: body, headers: headers, as: :json
+    expect(response.status).to eq(201)
+    expect(json.dig("post", "aspect")).to eq("9:16")
+  end
+
   it "streams private local playback only with a valid signature and handles seeking" do
     key = "media/private/abc123/playback.mp4"
     store = MediaStorage.backend
