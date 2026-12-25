@@ -4,9 +4,15 @@
 module VideoStudio
   def self.for(profile)
     address = "thin.ly/@#{profile.handle}"
+    public_page = profile.published? && profile.is_public?
     {
       can_post: MediaStorage.video_uploads_enabled?(profile.user),
       max_seconds: MediaAsset::MAX_VIDEO_SECONDS,
+      automatic: {
+        title: profile.display_name.to_s.squish.truncate(40).presence || "@#{profile.handle}",
+        closing: profile.allow_follow? ? "Follow for more" : "Visit my page",
+        outro: public_page
+      },
       templates: [
         {
           id: "build", name: "Build in Public",

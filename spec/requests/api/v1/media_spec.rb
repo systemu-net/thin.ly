@@ -69,6 +69,22 @@ RSpec.describe "Photo uploads", type: :request do
     expect(response.media_type).to eq("image/webp")
   end
 
+  it "processes a Studio enhancement as a new photo without inheriting approval" do
+    path = ENV.fetch("STUDIO_PHOTO") { PhotoFixtures.make(dir.join("studio.webp"), "-size", "640x800", "gradient:blue-orange") }
+    bytes = File.binread(path)
+    source = ready_photo(user)
+    started = start(content_type: "image/webp", byte_size: bytes.bytesize)
+    id = started.dig("media", "id")
+    expect(id).not_to eq(source.id)
+    expect(started.dig("media", "status")).to eq("uploading")
+    put_file(started.fetch("upload"), bytes, content_type: "image/webp")
+    expect(MediaModeration.current).to receive(:check).and_call_original
+    post "/api/v1/media/#{id}/complete", headers: auth_headers(user)
+    expect(response).to have_http_status(:accepted)
+    expect(MediaAsset.find(id)).to be_ready
+    expect(source.reload).to be_ready
+  end
+
   it "is safe to say 'done' twice" do
     started = start
     put_file(started["upload"])

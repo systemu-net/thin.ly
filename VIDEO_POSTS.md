@@ -30,6 +30,36 @@ them, then download both that video and the standalone thin.ly promo.
 Check each closing QR destination and run the integration suite below
 with `IRONVANE_VIDEO_DIR` set to the directory of exported MP4s.
 
+### Made for you
+
+In New post, newly selected JPEG, PNG and WebP photos and single MP4s
+upload as usual. Once all are ready, the composer suggests two alternate
+looks for the selected photo and renders a short video in the browser.
+Held, failed and existing attached assets are not used. Selecting several
+files including an MP4 at once instead makes a local-only timeline:
+no individual source is uploaded. Choose **Use video** to upload the
+result or download it locally. Publication is always a separate action.
+
+- Brightness, color, contrast, framing and clip selection use small local
+  samples. No face generation, identity detection or new AWS analysis.
+  When enabled, the existing alt-text request also returns an optional
+  subject category per ready photo. No extra AI run is needed. Moderation
+  labels are not creative inputs.
+- The editor uses the creator's display name, preserving input order and
+  source audio. An automatic closing QR is only included for published
+  public profiles. The timeline can be changed in Studio before upload.
+- Replacements are new media, subject to the same approval and upload
+  limits. Restore originals before saving. Saving retains the chosen
+  media, not the local undo history. Dismissing stops a pending render.
+- The profile camera separately previews supported pictures locally
+  before sending only the chosen version through the avatar uploader.
+  Other formats follow their existing uploader without Studio previews.
+
+To repeat the integration tests, put only exported MP4s in a directory
+and set `STUDIO_PHOTO` to the downloaded enhanced WebP:
+
+    IRONVANE_VIDEO_DIR=/path/to/exports STUDIO_PHOTO=/path/to/look.webp bundle exec rspec spec/requests/api/v1/{media,video_posts}_spec.rb
+
 ## Production rollout
 
 1. Leave MEDIA_VIDEO_UPLOADS_ENABLED unset. Deploy the migration, backend,

@@ -49,6 +49,16 @@ RSpec.describe "Native videos", type: :request do
     expect(creator.media_assets).to be_empty
   end
 
+  it "personalizes automatic video drafts without promoting unpublished or private pages" do
+    profile.update!(display_name: "IronVane", published_at: nil)
+    get "/api/v1/posts/studio", headers: headers, as: :json
+    expect(json["automatic"]).to include("title" => "IronVane", "outro" => false)
+    profile.update!(published_at: Time.current, privacy: profile.privacy.merge("is_public" => false))
+    expect(VideoStudio.for(profile)[:automatic][:outro]).to be(false)
+    profile.update!(privacy: profile.privacy.merge("is_public" => true, "allow_follow" => false))
+    expect(VideoStudio.for(profile)[:automatic]).to include(outro: true, closing: "Visit my page")
+  end
+
   it "keeps the vertical aspect on Studio posts without allowing held videos to publish" do
     clip = ready_photo(creator, kind: "video", content_type: "video/mp4", status: "held", width: 720, height: 1280)
     body = { aspect: "9:16", photo_ids: [ clip.id ], status: "published" }
