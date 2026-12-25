@@ -61,13 +61,17 @@ FFmpeg generates a fast-start MP4 (H.264, AAC if audio is present, up to
 1280 px and 30 fps). WebP posters, grid and placeholders come from the
 transcode. Approximately one frame every two seconds goes through the
 configured image checks, up to 45 checks per provider per attempt. This is
-not continuous video or audio moderation. Production clips stay held even
-if all samples pass. A safety signal follows the existing incident workflow.
+not continuous video or audio moderation. In Creator Launch mode, eligible
+creators can publish once every sample passes the configured Rekognition
+checks. A draft stays private until the creator publishes it. A flag on
+any sample holds the whole clip for review. Missing or failed scans block
+release. Other production modes still require review for every clip.
+A safety signal follows the existing incident workflow.
 
-Review in Admin Reports with an eligible, independent account. Open the
-short-lived private preview, review the whole clip including sound, then
-allow, remove or escalate. The UI checks playback coverage; a server review
-token proves preview access, not human attention. Follow the incident runbook
+Review held clips in Admin Reports with an eligible, independent account.
+Open the short-lived private preview, watch the whole clip including sound,
+then allow, remove or escalate. The UI checks playback coverage. A review
+token only proves preview access. Follow the incident runbook
 for suspected abuse; escalation preserves the original, not a sampled still.
 
 ## Client contract

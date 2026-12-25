@@ -152,9 +152,9 @@ not a clearance or a report. Complete the safeguards above except Hive enrollmen
 
 ## Creator Launch Mode
 
-This is **not** the founder pilot. The founder is the only reviewer of
-flagged photos and is excluded from post and cover uploads, even with old
-grants. Text posts, existing published photos and the avatar uploader are
+Only the founder can review flagged photos and videos. The founder cannot
+upload post media or covers, even with old grants.
+Text posts, existing published photos and the avatar uploader are
 unchanged. Other creators with posts enabled need no personal grants or paid
 plan. Fans and anonymous visitors cannot upload.
 
@@ -192,7 +192,11 @@ CREATOR_FEATURES=posts,members
    both accounts, a cover, a members-only photo, rejected imports, service
    outages and report routing. Rekognition clears release for the intended
    audience only. No Hive matching runs (`not_run`); errors cannot release.
-3. Review flags in **Team > Reports > Photo review** using the designated
+3. When [video uploads](../../VIDEO_POSTS.md) are enabled, all sampled
+   frames must pass Rekognition for automatic approval. Sampling skips
+   audio and can miss events between frames. A single flagged frame holds
+   the entire video. Watch held videos in full with sound before approval.
+   Review flags in **Admin Reports** using the designated
    account, not an API key. Only a private preview can authorize approval.
    Escalate suspected incidents under the response procedure below. Pause
    intake if coverage fails. Drain pending work **before** changing modes or

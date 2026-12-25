@@ -111,8 +111,10 @@ class MediaPipeline
         audit.merge!(asset.moderation.slice("review_mode", "auto_eligible", "launch_reviewer_id"))
         audit.merge!("rekognition_decision" => decision.to_s, "child_safety_decision" => safety.to_s)
       end
-      # Frame checks cannot clear the soundtrack or the gaps between samples.
-      decision = :hold if safety == :hold || asset.manual_review? || (asset.video? && Rails.env.production?)
+      # Only Creator Launch accepts sampled frames for automatic video approval.
+      # The creator's eligibility is rechecked under the asset lock below.
+      decision = :hold if safety == :hold || asset.manual_review?
+      decision = :hold if asset.video? && Rails.env.production? && !ChildSafety.creator_launch?
 
       variants = { "master" => { "path" => master, "width" => width, "height" => height } }
       variants["playback"] = playback if playback
