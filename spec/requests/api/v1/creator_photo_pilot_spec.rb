@@ -385,14 +385,17 @@ RSpec.describe "Creator photo pilot", type: :request do
 
     describe "video moderation" do
       let(:clip_bytes) { "local MP4 fixture" }
-      let(:clip) do
+      let(:staged_clip) do
         post "/api/v1/media", params: { content_type: "video/mp4", byte_size: clip_bytes.bytesize }, headers: auth_headers(creator), as: :json
         expect(response.status).to eq(201)
         asset = MediaAsset.find(response.parsed_body.dig("media", "id"))
         storage.write(asset.upload_key, clip_bytes)
-        post "/api/v1/media/#{asset.id}/complete", headers: auth_headers(creator)
+        asset
+      end
+      let(:clip) do
+        post "/api/v1/media/#{staged_clip.id}/complete", headers: auth_headers(creator)
         expect(response.status).to eq(202)
-        asset.reload
+        staged_clip.reload
       end
 
       before do
@@ -405,14 +408,50 @@ RSpec.describe "Creator photo pilot", type: :request do
         end
       end
 
-      it "holds even clean videos for an independent review and keeps approved drafts private" do
+      it "allows publishing after every sample passes, keeping playback private until publication" do
         expect(MediaStorage.video_uploads_enabled?(reviewer)).to be(false)
+        expect(clip).to be_ready
+        expect(client.api_requests.pluck(:operation_name)).to eq([ :detect_moderation_labels ] * 2)
+        expect(clip.moderation).to include("sampled_frames" => 2, "rekognition_decision" => "ok", "auto_approved" => true)
+        expect(clip.url("playback")).to include("/private/", "?sig=")
+        expect(storage.head(clip.upload_key)).to be_nil
+        expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+        expect(profile.posts).to be_empty
+
+        post "/api/v1/posts", params: { photo_ids: [ clip.id ], status: "published" }, headers: auth_headers(creator), as: :json
+        expect(response.status).to eq(201)
+        expect(profile.posts.sole).to be_published
+        expect(clip.reload.url("playback")).to include("/public/")
+      end
+
+      it "still requires video review outside Creator Launch even when photos are automatically approved" do
+        backup.verify_email!
+        ENV.update("CHILD_SAFETY_PROVIDER" => "creators_rekognition", "CHILD_SAFETY_ADMIN_IDS" => "#{reviewer.id},#{backup.id}")
         expect(clip).to be_held
-        expect(clip.moderation).to include("sampled_frames" => 2, "rekognition_decision" => "ok", "auto_approved" => false)
+        expect(clip.moderation).to include("auto_eligible" => true, "rekognition_decision" => "ok", "auto_approved" => false)
+      end
+
+      it "keeps the video private when a later sample fails or returns an incomplete result" do
+        staged_clip.update!(status: "uploaded")
+        clear = { moderation_model_version: "7.0", moderation_labels: [] }
+        client.stub_responses(:detect_moderation_labels, clear, "AccessDeniedException", clear, { moderation_labels: [] })
+        expect { MediaProcessJob.new.perform(staged_clip.id) }.to raise_error(Aws::Rekognition::Errors::AccessDeniedException)
+        expect { MediaProcessJob.new.perform(staged_clip.id) }.to raise_error(ChildSafety::Unavailable)
+        expect(staged_clip.reload).to have_attributes(status: "processing", variants: {})
+        expect(storage.head(staged_clip.upload_key)).to be_present
+        expect(MediaAsset.reviewable_by(reviewer)).to be_empty
+      end
+
+      it "requires independent review when an earlier sample is flagged even if the last passes" do
+        client.stub_responses(:detect_moderation_labels,
+          { moderation_model_version: "7.0", moderation_labels: [ { name: "Violence", confidence: 95.0 } ] },
+          { moderation_model_version: "7.0", moderation_labels: [] })
+        expect(clip).to be_held
+        expect(clip.moderation).to include("sampled_frames" => 2, "rekognition_decision" => "hold", "auto_approved" => false)
         expect(clip.api_json[:urls]).to be_empty
         expect(storage.head(clip.upload_key)).to be_present
         get queue, headers: auth_headers(reviewer)
-        expect(response.parsed_body["photos"].sole).to include("kind" => "video", "preview" => nil)
+        expect(response.parsed_body["photos"].sole).to include("kind" => "video", "flagged" => true, "preview" => nil)
         post "/api/v1/posts", params: { photo_ids: [ clip.id ], status: "published" }, headers: auth_headers(creator), as: :json
         expect(response.status).to eq(422)
         post "/api/v1/posts", params: { photo_ids: [ clip.id ], status: "draft" }, headers: auth_headers(creator), as: :json
