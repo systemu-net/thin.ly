@@ -45,6 +45,13 @@ module Api
         "archived" => { updated_at: :desc, id: :desc }
       }.freeze
 
+      # The local editor needs no original files on our servers. The final
+      # export, if attached, still goes through the regular media endpoint.
+      def studio
+        response.headers["Cache-Control"] = "private, no-store"
+        render json: VideoStudio.for(@profile)
+      end
+
       def index
         status = Post::STATUSES.include?(params[:status]) ? params[:status] : "published"
         page = params[:page].to_i.clamp(1, 1000)

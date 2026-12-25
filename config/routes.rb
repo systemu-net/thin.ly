@@ -208,6 +208,7 @@ Rails.application.routes.draw do
       # The creator's own posts and highlights (studio).
       resources :posts, only: %i[index show create update destroy] do
         collection do
+          get :studio
           get :lookup
           get :calendar
           post :describe
