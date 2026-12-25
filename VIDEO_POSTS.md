@@ -8,7 +8,8 @@ attempts per creator per hour within the existing media limit.
 ## thin.ly Studio
 
 Open Studio in an empty New post composer. Build in Public ends with a QR
-code for the signed-in creator; Promote thin.ly links to thin.ly. Both
+code for the signed-in creator; Promote thin.ly links to thin.ly with
+"You create. thin.ly takes care of the rest." above its QR code. Both
 can export as-is. Adding media replaces the initial graphic scenes.
 The timeline lives in the browser, not in saved post drafts. Download the
 finished MP4 or choose **Use in post** before leaving the editor.

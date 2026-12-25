@@ -22,6 +22,7 @@ module VideoStudio
         {
           id: "promo", name: "Promote thin.ly",
           titles: [ "One link for all your work", "Share posts and videos", "Offer memberships" ],
+          tagline: "You create. thin.ly takes care of the rest.",
           closing: "Create your page", destination: "thin.ly", qr: qr("thin.ly"), example: address
         }
       ]

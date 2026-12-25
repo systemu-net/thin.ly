@@ -41,7 +41,9 @@ RSpec.describe "Native videos", type: :request do
     expect(json).to include("can_post" => false, "max_seconds" => 90)
     build, promo = json["templates"]
     expect(build).to include("id" => "build", "destination" => "thin.ly/@maria")
+    expect(build).not_to have_key("tagline")
     expect(promo).to include("id" => "promo", "destination" => "thin.ly", "example" => "thin.ly/@maria")
+    expect(promo).to include("tagline" => "You create. thin.ly takes care of the rest.", "closing" => "Create your page")
     [ build, promo ].each do |template|
       expect(template["qr"].size).to be >= 21
       expect(template["qr"]).to all(match(/\A[01]{#{template["qr"].size}}\z/))
