@@ -146,11 +146,20 @@ RSpec.describe "Likes and saves", type: :request do
       expect(response).to have_http_status(:forbidden)
       expect(response.parsed_body["error"]).to eq("This post is for members.")
 
-      create_membership(members, member: fan, tier: tier)
+      membership = create_membership(members, member: fan, tier: tier)
       post "#{locked_path}/like", headers: auth_headers(fan)
       expect(response).to have_http_status(:ok)
       post "#{locked_path}/like", headers: auth_headers(members.user)
       expect(response.parsed_body["likes_count"]).to eq(2)
+
+      membership.update!(status: "canceled")
+      2.times do
+        delete "#{locked_path}/like", headers: auth_headers(fan)
+        expect(response).to have_http_status(:ok)
+        expect(response.parsed_body).to include("liked" => false, "likes_count" => 1, "reaction" => nil)
+        expect(response.parsed_body).not_to have_key("reaction_counts")
+      end
+      expect(locked.likes.sole.user_id).to eq(members.user_id)
     end
 
     it "finds nothing on a private page, with posts switched off, or for a post that isn't out" do

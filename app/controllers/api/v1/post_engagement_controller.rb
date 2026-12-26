@@ -34,6 +34,10 @@ module Api
 
       def unlike
         Engagement.unlike!(@post, current_user)
+        unless access.can_see?(@post)
+          return render json: { liked: false, likes_count: @post.reload.likes_count, reaction: nil }
+        end
+
         render_reactions
       end
 
