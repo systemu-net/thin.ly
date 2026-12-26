@@ -27,6 +27,7 @@ module Api
 
         batch = EngagementBatch.new(rows, current_user)
         states = Engagement.states_for(rows, current_user)
+        reactions = Engagement.reaction_counts_for(rows)
         profiles = rows.map(&:profile).uniq
         VerifiedBadges.preload(profiles)
         cards = SupportPayments::PublicBlock.cards_for(profiles)
@@ -38,7 +39,7 @@ module Api
         render json: {
           posts: rows.map do |post|
             shown = PostPresenter.full(post, profile: post.profile, access: batch.access_for(post.profile),
-                                             support: cards[post.profile_id],
+                                             support: cards[post.profile_id], reactions: reactions.fetch(post.id, {}),
                                              state: states[post.id], comment_rule: batch.engagement_for(post).comment_rule)
             shown[:author][:support] = cards[post.profile_id]
             shown

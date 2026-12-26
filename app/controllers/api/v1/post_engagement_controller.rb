@@ -1,5 +1,6 @@
 module Api
   module V1
+    # POST /like accepts an optional reaction from PostLike::REACTIONS.
     # Liking and saving a post (CREATOR_PAGES.md §1, phase 4).
     #
     #   POST   /api/v1/profiles/:handle/posts/:code/like    → { liked: true,  likes_count }
@@ -23,13 +24,21 @@ module Api
       before_action :check_allowed, only: %i[like save_post]
 
       def like
-        Engagement.like!(@post, current_user)
-        render json: { liked: true, likes_count: likes_count }
+        if params.key?(:reaction) && !PostLike::REACTIONS.include?(params[:reaction])
+          return render json: { error: "Choose a supported reaction." }, status: :unprocessable_content
+        end
+
+        Engagement.like!(@post, current_user, reaction: params[:reaction])
+        render_reactions
       end
 
       def unlike
         Engagement.unlike!(@post, current_user)
-        render json: { liked: false, likes_count: likes_count }
+        unless access.can_see?(@post)
+          return render json: { liked: false, likes_count: @post.reload.likes_count, reaction: nil }
+        end
+
+        render_reactions
       end
 
       def save_post
@@ -49,7 +58,11 @@ module Api
         render json: { error: PostEngagement.message(problem) }, status: :forbidden if problem
       end
 
-      def likes_count = Post.where(id: @post.id).pick(:likes_count)
+      def render_reactions
+        counts = Engagement.reaction_counts_for([ @post ]).fetch(@post.id, {})
+        reaction = Engagement.reactions_for([ @post ], current_user)[@post.id]
+        render json: { liked: reaction.present?, likes_count: counts.values.sum, reaction: reaction, reaction_counts: counts }
+      end
     end
   end
 end

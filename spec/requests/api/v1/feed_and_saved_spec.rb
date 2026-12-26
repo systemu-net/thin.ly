@@ -43,7 +43,8 @@ RSpec.describe "Feed and Saved", type: :request do
       get "/api/v1/feed", headers: auth_headers(fan)
       posts = response.parsed_body["posts"]
       expect(posts.pluck("code")).to eq([ new.code, old.code ])
-      expect(posts.first).to include("likes_count" => 1, "viewer" => { "liked" => true, "saved" => false, "following" => true, "owner" => false })
+      expect(posts.first).to include("likes_count" => 1, "viewer" => { "liked" => true, "reaction" => "heart", "saved" => false, "following" => true, "owner" => false })
+      expect(posts.first["reaction_counts"]).to eq("heart" => 1)
       expect(posts.first["author"]).to include("handle" => "demo")
       expect(posts.first.dig("comments", "rule")).to eq("open")
       expect(response.parsed_body["following"]).to eq(2)

@@ -9,7 +9,7 @@ module PostPresenter
   # A members-only post someone can't see shows only its blurred placeholder
   # (public by design, ~160 bytes) and what it takes to join; no address of
   # the photo itself, signed or not (phase 3).
-  def tile(post, access: nil)
+  def tile(post, access: nil, reactions: nil, viewer_reaction: nil)
     photo = post.photos.first
     locked = post.members_only? && !access&.can_see?(post)
     {
@@ -25,6 +25,7 @@ module PostPresenter
       locked: locked,
       likes_count: post.likes_count,
       comments_count: post.comments_count,
+      **(locked || !reactions ? {} : { reaction_counts: reactions, viewer_reaction: viewer_reaction }),
       cover: photo && {
         src: locked ? nil : photo.url("grid"),
         width: MediaAsset::GRID[0],
@@ -39,7 +40,7 @@ module PostPresenter
   # Phase 4: `state` is what this visitor has done ({ liked:, saved:,
   # following: }; nil when signed out) and `comment_rule` whether they may
   # comment (PostEngagement#comment_rule).
-  def full(post, profile:, neighbours: {}, access: nil, state: nil, comment_rule: nil, support: nil)
+  def full(post, profile:, neighbours: {}, access: nil, state: nil, reactions: {}, comment_rule: nil, support: nil)
     locked = post.members_only? && !access&.can_see?(post)
     {
       code: post.code,
@@ -66,6 +67,7 @@ module PostPresenter
       likes_count: post.likes_count,
       comments_count: post.comments_count,
       comments: { mode: post.comments_mode, rule: comment_rule },
+      reaction_counts: locked ? nil : reactions,
       viewer: state
     }
   end
