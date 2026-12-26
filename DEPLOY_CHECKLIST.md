@@ -230,12 +230,12 @@ Both merges (the release and the UI) should be in the log.
 
 ## C. Prepare production (before the deploy; customers see none of this)
 
-### C1. Rehearse the money in Stripe test mode (recommended, about 1 hour)
+### C1. Rehearse the money in a Stripe sandbox
 
-No Stripe call in this release has run against real Stripe yet: the specs stub
-it.
-- Your local server charges real cards today (live keys in `.env`). Swap in
-  `sk_test_…` keys for this run, and put the live keys back afterwards.
+The specs stub Stripe. Use isolated test data, test keys for **both**
+accounts and separate sandbox webhook destinations. Never test by paying
+yourself or entering real payment information in live mode.
+[Stripe testing](https://docs.stripe.com/testing)
 - **Tips:** follow SUPPORT_SETUP.md → "Try it end to end in Stripe TEST mode".
 - **Memberships:** follow CREATOR_PAGES.md → Phase 3 → "Before production",
   step 4. That's joining, renewing with a test clock, a failed payment, recovery,
@@ -318,7 +318,8 @@ It should show 8400, 28800 and 98400.
 
 1. **Turn on Connect.** Choose **Standard** accounts, then fill in the platform
    profile and branding. Stripe won't create connected accounts until you do.
-2. **Add a webhook endpoint** at `https://thin.ly/api/v1/webhooks/connect`. Set
+2. **Verify the J3 webhook** at `https://thin.ly/api/v1/webhooks/connect`. Do
+   not create a duplicate. Set
    it to listen to **events on connected accounts** (not your own account), with
    these 13 events:
    - `checkout.session.completed`
@@ -507,7 +508,7 @@ Keep media configuration separate and follow C6. Do not set the bucket
 on any release that predates the upload gate.
 
 ```bash
-eb setenv -e Thinly-env CUSTOM_DOMAINS=off STRIPE_PORTAL_CONFIGURATION=<bpc_…> STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET=<whsec_…> MAIL_POSTAL_ADDRESS="<street, city, state ZIP, country>"
+eb setenv -e Thinly-env CUSTOM_DOMAINS=off MAIL_POSTAL_ADDRESS="<street, city, state ZIP, country>"
 ```
 
 **The private key (optional CDN only)**
@@ -695,8 +696,15 @@ prod rails "thinly:creator_pages:enable[sdemian,posts]"
 
 ### G2. Tips
 
-**Only after section J and C5 on thin.ly's own account.** Before that, a
-creator who connects Stripe is tied to LevelCode's account.
+**Only after section J and C5 on thin.ly's own account.** Confirm the
+[Stripe review](SUPPORT_SETUP.md#stripe-review) covers the planned activities,
+including crowdfunding before offering IronVane funding. Rehearse G2 and G3
+in a sandbox first. This switch is global: it also affects memberships, shop
+checkout and other creators, not just IronVane.
+
+Run `prod rails thinly:stripe:preflight` again on the deployed version.
+Require split on, billing unfrozen, the expected two account IDs, no creator
+blocker, and successful checks. Verify the two scopes and delivery in Workbench.
 
 ```bash
 eb setenv -e Thinly-env SUPPORT_PAYMENTS_ENABLED=true
@@ -706,9 +714,10 @@ Then restart Sidekiq.
 
 1. Go to Earnings → Connect Stripe and finish Stripe's onboarding.
 2. On your page, open Support and choose "Show it on my page".
-3. From the second account (an owner can't pay themself), pay the smallest
-   amount. It appears in Earnings with its source.
-4. Refund it in your Stripe dashboard. It drops out of the totals.
+3. **Sandbox only:** From another test account, pay with a Stripe test card.
+   Verify the source in Earnings and refund in the sandbox. Check the total.
+4. In production, monitor the first genuine payment, its connected account,
+   fee, attribution and webhook delivery. Never submit a live test payment.
 
 ### G3. Memberships on your own page
 
@@ -720,9 +729,9 @@ prod rails "thinly:creator_pages:enable[sdemian,members]"
 
 1. Create a tier and a members-only post.
 2. Signed out, the post is locked.
-3. Join from the second account. The post opens, and its photo address is
+3. **Sandbox only:** Join from the second test account. The post opens, and its photo address is
    signed (`?Expires=…&Signature=…`).
-4. Cancel the membership and refund the payment.
+4. **Sandbox only:** Cancel the membership and refund the test payment.
 
 ### G4. Everyone
 
@@ -831,14 +840,24 @@ and a mail login of their own.
 - **The app refuses to boot** with the split on if a key or secret is missing,
   or if both products share one.
 
-The `thinly:stripe:*` tasks are dry runs unless given `APPLY=1`, and are safe to
-run again. In the production console, pass arguments after the task name, for
-example `prod rails thinly:stripe:copy_catalog APPLY=1`.
+Use a single operator. Record the two Stripe account IDs and the previous
+environment configuration securely. Never put credentials in shell history,
+CI logs, tickets or chat. Use private secret-backed EB settings for keys and
+signing secrets. Keep `SUPPORT_PAYMENTS_ENABLED` off through J6.
 
-### J1. thin.ly's account (Stripe dashboard, about an hour)
+Omit `APPLY` to preview; only `APPLY=1` writes. Do not persist it as an
+environment setting. Never use a production database for rehearsal. A
+nonzero status can mean partial progress: inspect before retrying. Billing
+freeze is required for checkout closure, customer snapshot and applying
+balance/subscription moves. It does **not** stop automatic Stripe renewals.
 
-1. **Create it in the same organization**, reusing the business details (legal
-   entity sharing).
+### J1. thin.ly's account (Stripe dashboard)
+
+1. In the [Stripe Dashboard](https://dashboard.stripe.com), open the account
+   menu and choose **New account**. Leave the existing account with LevelCode.
+   Use the actual legal entity, reusing details only if they apply. Complete
+   verification, activate charges and payouts, and [request Stripe review](SUPPORT_SETUP.md#stripe-review).
+   [Multiple accounts](https://docs.stripe.com/get-started/account/multiple-accounts)
 2. **Public details:** name "thin.ly", a statement descriptor such as `THIN.LY`,
    support email support@thin.ly, website https://thin.ly, and logo and colors.
 3. **Customer emails:** copy today's settings. The plan-change code relies on
@@ -863,21 +882,18 @@ example `prod rails thinly:stripe:copy_catalog APPLY=1`.
 
 ### J3. Deploy the branch, then copy the catalog
 
-1. **Merge and deploy `feat/separate-accounts`** the usual way (sections B and
-   D). Nothing changes, because the split is off.
+1. Deploy a release containing `thinly:stripe:preflight` with the split off.
+   Verify the staged keys in isolated sandboxes before touching live billing.
 2. **LevelCode's mail:**
 
-   ```bash
-   eb setenv -e Thinly-env LEVELCODE_SMTP_USER_NAME=postmaster@levelcode.ai LEVELCODE_SMTP_PASSWORD=…
-   ```
+   Configure `LEVELCODE_SMTP_USER_NAME` and `LEVELCODE_SMTP_PASSWORD` privately.
 
    Then restart Sidekiq. Ask LevelCode for a sign-in code: it should come from
    notifications@levelcode.ai, signed by levelcode.ai.
 3. **thin.ly's new key, for the tasks only:**
 
-   ```bash
-   eb setenv -e Thinly-env THINLY_NEXT_STRIPE_SECRET_KEY=sk_live_…
-   ```
+   Stage the new Stripe key as `THINLY_NEXT_STRIPE_SECRET_KEY` on Thinly-env.
+   Do not change `STRIPE_SECRET_KEY` or `STRIPE_SPLIT` yet.
 
 4. **Check both accounts:**
 
@@ -885,8 +901,9 @@ example `prod rails thinly:stripe:copy_catalog APPLY=1`.
    prod rails thinly:stripe:check
    ```
 
-   It should list today's account for both products, and a "Next thin.ly"
-   line naming the new account.
+   Match the LevelCode and "Next thin.ly" IDs against the Dashboard, not
+   just their names. Both must say live mode in production. Stop on any
+   mismatch. The creator blocker is expected until the split is finished.
 5. **Copy products, prices, the cancel-offer coupon and the portal settings:**
 
    ```bash
@@ -906,29 +923,40 @@ example `prod rails thinly:stripe:copy_catalog APPLY=1`.
 6. **thin.ly's two webhook endpoints**, pinned to the app's API version:
 
    ```bash
+   prod rails thinly:stripe:create_endpoints
    prod rails thinly:stripe:create_endpoints APPLY=1
    ```
 
-   Keep the two signing secrets it prints. They are shown once.
+   Inspect the preview before applying. In [Workbench](https://dashboard.stripe.com/workbench/webhooks)
+   verify **Your account** for `/api/v1/webhooks` and **Connected accounts**
+   for `/api/v1/webhooks/connect`. Store their separate signing secrets from
+   Workbench privately for J5. The command no longer prints them.
+   Run `prod rails thinly:stripe:preflight` before proceeding. This checks
+   destination prices, portal, webhook URLs, versions and events; it cannot
+   prove signature delivery, business approval or the two scopes.
 7. **Stripe's customer copy:**
-   1. In today's account, go to Customers → Copy customers. Send all customers
-      to thin.ly's account, leaving out expired cards.
+   1. Reconcile the thin.ly customer list, subscriptions and credits against
+      today's account. Use Stripe's customer copy for the approved thin.ly
+      customers only. Exclude LevelCode-only customers. Resolve shared
+      balances and any missing payment methods with Stripe before the move.
    2. Accept the copy in thin.ly's account.
    3. When it's done (usually a couple of hours), download the mapping file
-      from Documents and put it on the instance, for example
-      `/tmp/card_map_1.csv`.
+      from Documents. Protect it in a private directory readable only by the
+      operator and the app user. Substitute that path for the examples below.
 
 ### J4. Rehearse against production (dry runs)
 
 ```bash
 prod rails thinly:stripe:split_customers
+prod rails thinly:stripe:move_balances CARD_MAP=/tmp/card_map_1.csv
 ```
 
 ```bash
 prod rails thinly:stripe:move_subscriptions CARD_MAP=/tmp/card_map_1.csv
 ```
 
-Every thin.ly plan should say `planned`. Settle each one it skips before the
+Every movable thin.ly plan should say `planned`. Resolve all balance and
+subscription errors or skips before the
 cutover:
 - **Overdue or unpaid:** retry the invoice or cancel it, in today's account.
 - **Schedules, tax rates or pending updates:** decide by hand.
@@ -984,21 +1012,25 @@ Note the time in UTC when you start; reconcile asks for it.
    dashboard: its secret key, and the signing secret of the endpoint that
    posts to `/api/v1/webhooks`.
 
-   ```bash
-   eb setenv -e Thinly-env STRIPE_SPLIT=true STRIPE_SECRET_KEY=sk_live_… STRIPE_WEBHOOK_SIGNING_SECRET=whsec_… STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET=whsec_… STRIPE_PORTAL_CONFIGURATION=bpc_… LEVELCODE_STRIPE_SECRET_KEY=sk_live_… LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET=whsec_… THINLY_NEXT_STRIPE_SECRET_KEY=
-   ```
+   In **one** Thinly-env configuration update set `STRIPE_SPLIT=true`,
+   `LEVELCODE_STRIPE_SECRET_KEY` and `LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET`
+   to today's account values. Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SIGNING_SECRET`,
+   `STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET` and `STRIPE_PORTAL_CONFIGURATION`
+   to the new account values and remove `THINLY_NEXT_STRIPE_SECRET_KEY`.
+   Stay frozen. Wait for every instance to finish updating and verify Sidekiq
+   is still stopped before continuing.
 
 5. **Check the accounts:**
 
    ```bash
-   prod rails thinly:stripe:check
+   prod rails thinly:stripe:preflight
    ```
 
    It must end with "OK: thin.ly and LevelCode bill through separate accounts."
    If the app won't boot, its log names the missing or shared setting.
-6. **Check the routing:** change the description of a staff customer in each
-   account. The log shows `[Stripe Webhook]` for thin.ly's and
-   `[LevelCode Stripe]` for LevelCode's.
+6. **Check the routing:** use sandbox events for rehearsal; inspect genuine
+   event deliveries in production. Expect `[Stripe Webhook]` for thin.ly and
+   `[LevelCode Stripe]` for LevelCode. Keep the Connect secret separate.
 7. **Second customer copy**, for anyone created since the first: select just
    those customers. Download its file too, for example `/tmp/card_map_2.csv`.
 8. **Balances** (referral credits):
@@ -1040,11 +1072,12 @@ Note the time in UTC when you start; reconcile asks for it.
 ### J6. After
 
 1. **Check:**
-   - A real purchase of the cheapest plan with your own card, then a refund in
-     thin.ly's dashboard.
+   - Verify the deployed plan prices and webhooks with the read-only
+     `prod rails thinly:stripe:preflight`. Purchase and refund tests belong
+     in the sandbox (C1), not on live cards.
    - Settings → Billing → Update card: the portal says thin.ly and shows only
      thin.ly's plan.
-   - A LevelCode checkout opens in LevelCode's account.
+   - LevelCode's own prices and Dashboard events stay in its account.
    - One email from each product: check the From and the "signed-by" domain.
 2. **Move LevelCode's endpoint:** in today's account, change the URL of the
    endpoint that posts to `/api/v1/webhooks` to
@@ -1070,15 +1103,14 @@ Note the time in UTC when you start; reconcile asks for it.
 
 ### J7. If something goes wrong
 
-- **Before any subscription has moved (J5 step 9):**
-  - Remove `STRIPE_SPLIT`.
-  - Put `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SIGNING_SECRET` back to what
-    they were (empty: the credentials hold today's).
-  - Unfreeze.
-- **After some have moved, don't turn the split off:** those plans bill
-  through thin.ly's account now. Fix forward instead. Rerunning
-  `move_subscriptions` finishes a half-done move, and never makes a second copy
-  or charges twice.
+- **Before switching accounts:** leave the split off. Verify routing, resume
+  workers and unfreeze when safe. Expired checkouts must be started again.
+- **After switching:** keep billing frozen. Check both accounts for new
+  customer IDs, balance entries and subscriptions, even after errors or
+  timeouts. Only restore the entire previous configuration if no dependent
+  writes occurred. Otherwise reconcile and fix forward; never simply flip
+  back after a move. Check both sides of any partial credit transfer and any
+  duplicate renewal risk before retrying. Restart workers only after J5.
 
 ---
 
@@ -1165,8 +1197,9 @@ LevelCode's sign-in callback is then
 - `STRIPE_SECRET_KEY`: thin.ly's new account's test key.
 - `LEVELCODE_STRIPE_SECRET_KEY`: today's account's test key.
 - Their webhook secrets, from two `stripe listen` forwarders.
-- `thinly:stripe:rehearsal_copy` stands in for the customer copy, which test
-  mode doesn't have.
+- `bin/rails thinly:stripe:rehearsal_copy APPLY=1` creates test customers
+  and a local mapping file in place of the customer copy. Use fresh sandbox
+  data; don't repeat this step for the same customers.
 
 ## Appendix: settings added in this release
 
@@ -1182,8 +1215,8 @@ LevelCode's sign-in callback is then
 | `MEDIA_CDN_KEY_PAIR_ID` | Before the deploy | `K…` | Signs the addresses of members-only photos. |
 | `MEDIA_CDN_PRIVATE_KEY` | Before the deploy, via Secrets Manager | the key on one line, `\n` between lines | Same. |
 | `MEDIA_CDN_DISTRIBUTION_ID` | Before the deploy | `E…` | When a photo stops being public, clears its old addresses from the CDN. |
-| `STRIPE_PORTAL_CONFIGURATION` | Before the deploy | `bpc_…` | Billing portal without Stripe's cancel button. |
-| `STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET` | Before the deploy | `whsec_…` | Until it's set, the Connect webhook answers 503. |
+| `STRIPE_PORTAL_CONFIGURATION` | J5 | `bpc_…` | Billing portal without Stripe's cancel button. |
+| `STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET` | J5 | `whsec_…` | Until it's set, the Connect webhook answers 503. |
 | `MAIL_POSTAL_ADDRESS` | Before the first Monday | postal address | The weekly email's footer. |
 | `SUPPORT_PAYMENTS_ENABLED` | G2 | `true`, exactly | Tips and memberships. |
 | `CREATOR_FEATURES` | G4 | `posts,members` | Posts (with follows, likes and comments) and memberships for every page. |

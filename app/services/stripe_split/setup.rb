@@ -7,31 +7,40 @@ module StripeSplit
   module Setup
     module_function
 
-    # Which Stripe account each key belongs to (never the keys themselves), and
-    # whether the split can be turned on. Returns true when it can.
-    def check(out: $stdout)
-      thinly = StripeAccounts.thinly_key
-      levelcode = StripeAccounts.levelcode_key
-      thinly_account = Stripe::Account.retrieve(nil, { api_key: thinly }) if thinly
-      levelcode_account = Stripe::Account.retrieve(nil, { api_key: levelcode }) if levelcode
-
+    # Check routing, not business approval. Never print credentials or raw
+    # authentication errors (which can contain part of the supplied key).
+    def check(out: $stdout, preflight: false)
       out.puts "Split:          #{StripeAccounts.split? ? "on" : "off"}"
       out.puts "Billing frozen: #{StripeAccounts.billing_frozen? ? "yes" : "no"}"
-      out.puts "thin.ly key:    #{thinly_account ? "#{StripeSplit.label(thinly_account)}, #{StripeSplit.mode(thinly)}" : "not set"}"
-      out.puts "LevelCode key:  #{levelcode_account ? "#{StripeSplit.label(levelcode_account)}, #{StripeSplit.mode(levelcode)}" : "not set"}"
-      next_key = ENV["THINLY_NEXT_STRIPE_SECRET_KEY"].presence
-      if next_key && !StripeAccounts.split?
-        next_account = Stripe::Account.retrieve(nil, { api_key: next_key })
-        out.puts "Next thin.ly:   #{StripeSplit.label(next_account)}, #{StripeSplit.mode(next_key)}"
-      end
+      out.puts "Creator payments: #{SupportPayments.enabled? ? "on" : "off"}"
+      blocker = SupportPayments.launch_blocker
+      out.puts "Production creator payments blocked: #{blocker}" if blocker
 
-      separate = thinly_account && levelcode_account && thinly_account.id != levelcode_account.id
-      if StripeAccounts.split?
-        out.puts(separate ? "OK: thin.ly and LevelCode bill through separate accounts." : "PROBLEM: the split is on, but both keys reach the same account.")
-      else
-        out.puts "Before the split both products use one account; that is expected."
+      source, target = StripeSplit.accounts!
+      out.puts "LevelCode: #{StripeSplit.label(source)}, #{StripeSplit.mode(StripeSplit.source_opts[:api_key])}"
+      out.puts "#{StripeAccounts.split? ? "thin.ly" : "Next thin.ly"}: #{StripeSplit.label(target)}, #{StripeSplit.mode(StripeSplit.target_opts[:api_key])}"
+      if preflight
+        StripeAccounts.verify!
+        secret_error = SupportPayments.connect_secret_error
+        raise Error, secret_error if StripeAccounts.split? && secret_error
+
+        Catalog.verify_destination!
+        out.puts "OK: thin.ly plan prices and billing portal."
+        endpoints(out: out)
+        out.puts "Confirm webhook scopes and signing secrets in Stripe. This does not verify business approval."
       end
-      !StripeAccounts.split? || separate
+      if StripeAccounts.split?
+        out.puts "OK: thin.ly and LevelCode bill through separate accounts."
+      else
+        out.puts "OK: both products still use LevelCode's account. The staged thin.ly account is separate."
+      end
+      true
+    rescue Error, StripeAccounts::ConfigurationError => e
+      out.puts "STOP: #{e.message}"
+      false
+    rescue Stripe::StripeError => e
+      out.puts "STOP: Stripe lookup failed (#{e.class}). Check API access and retry."
+      false
     end
 
     # Each person's current customer becomes their LevelCode customer (LevelCode
@@ -39,6 +48,7 @@ module StripeSplit
     # thin.ly's and no longer LevelCode's.
     def keep_levelcode_customers(apply:, out: $stdout)
       raise Error, "Run this before turning STRIPE_SPLIT on." if StripeAccounts.split?
+      StripeSplit.require_freeze! if apply
 
       scope = User.where(levelcode_stripe_id: nil).where.not(stripe_id: [ nil, "" ])
       count = scope.count
@@ -47,27 +57,52 @@ module StripeSplit
       count
     end
 
-    # thin.ly's two endpoints on its new account, pinned to the API version the
-    # handlers parse (a new account defaults to a newer one). Each signing secret
-    # is shown once, when its endpoint is created.
+    # Signing secrets go directly from Workbench to the secret store, never
+    # through a task log. Validate an existing endpoint before reusing it.
     def create_endpoints(apply:, base_url: ENV["WEBHOOK_BASE_URL"].presence || SalesMessages.app_origin, out: $stdout)
       _source, target_account = StripeSplit.accounts!
       out.puts "On #{StripeSplit.label(target_account)}:"
-      existing = Stripe::WebhookEndpoint.list({ limit: 100 }, StripeSplit.target_opts).auto_paging_each.map(&:url)
+      endpoints(base_url: base_url, out: out) do |url, events, connect, setting|
+        next out.puts("  would create: #{url} (#{events.size} events#{connect ? ", connected accounts" : ""})") unless apply
+
+        Stripe::WebhookEndpoint.create(
+          { url: url, enabled_events: events, connect: connect, api_version: webhook_version,
+            metadata: { created_by: CREATED_BY } },
+          StripeSplit.target_opts
+        )
+        out.puts "  created: #{url}. Set #{setting} from Stripe Workbench at cutover."
+      end
+    end
+
+    def webhook_version
+      Stripe.api_version || "2026-01-28.clover"
+    end
+
+    def endpoints(base_url: ENV["WEBHOOK_BASE_URL"].presence || SalesMessages.app_origin, out: $stdout)
+      base_url = base_url.chomp("/")
+      raise Error, "Expected the production webhook origin https://thin.ly." if Rails.env.production? && base_url != "https://thin.ly"
+
+      existing = Stripe::WebhookEndpoint.list({ limit: 100 }, StripeSplit.target_opts).auto_paging_each.group_by(&:url)
       [
         [ "#{base_url}/api/v1/webhooks", PLAN_EVENTS, false, "STRIPE_WEBHOOK_SIGNING_SECRET" ],
         [ "#{base_url}/api/v1/webhooks/connect", CONNECT_EVENTS, true, "STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET" ]
       ].each do |url, events, connect, setting|
-        next out.puts("  exists: #{url}") if existing.include?(url)
-        next out.puts("  would create: #{url} (#{events.size} events#{connect ? ", connected accounts" : ""})") unless apply
+        matches = existing.fetch(url, [])
+        if matches.empty?
+          raise Error, "Missing webhook: #{url}" unless block_given?
 
-        endpoint = Stripe::WebhookEndpoint.create(
-          { url: url, enabled_events: events, connect: connect, api_version: Stripe.api_version || "2026-01-28.clover",
-            metadata: { created_by: CREATED_BY } },
-          StripeSplit.target_opts
-        )
-        out.puts "  created: #{url}"
-        out.puts "    #{setting}=#{endpoint.secret}   (shown once; put it in the environment at the cutover)"
+          next yield(url, events, connect, setting)
+        end
+        raise Error, "Duplicate endpoints for #{url}." unless matches.one?
+
+        endpoint = matches.first
+        raise Error, "Webhook disabled: #{url}" unless endpoint.status == "enabled"
+        raise Error, "Expected API version #{webhook_version} on #{url}." unless endpoint.api_version == webhook_version
+
+        missing = events - endpoint.enabled_events
+        raise Error, "Missing events on #{url}: #{missing.join(", ")}" if missing.any?
+
+        out.puts "  checked: #{url} (confirm #{connect ? "Connected accounts" : "Your account"} in Workbench)"
       end
     end
   end

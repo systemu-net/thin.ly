@@ -3,6 +3,7 @@
 # safe to run again.
 #
 #   bin/rails thinly:stripe:check                 # which account each key reaches
+#   bin/rails thinly:stripe:preflight             # read-only target checks after setup
 #   bin/rails thinly:stripe:copy_catalog          # products, prices, coupon, portal → thin.ly's account
 #   bin/rails thinly:stripe:create_endpoints      # thin.ly's two webhook endpoints there
 #   bin/rails thinly:stripe:split_customers       # keep today's customers as LevelCode's (before the split)
@@ -11,7 +12,7 @@
 #   CARD_MAP=… LIMIT=10 bin/rails thinly:stripe:move_subscriptions
 #   SINCE="2026-12-01 03:00 UTC" bin/rails thinly:stripe:reconcile
 #   bin/rails thinly:stripe:archive_old_prices    # once everything has moved
-#   OUT=tmp/rehearsal_map.csv bin/rails thinly:stripe:rehearsal_copy   # test mode only
+#   OUT=tmp/rehearsal_map.csv APPLY=1 bin/rails thinly:stripe:rehearsal_copy   # test mode only
 namespace :thinly do
   namespace :stripe do
     apply = -> { StripeSplit.apply? }
@@ -20,6 +21,11 @@ namespace :thinly do
     desc "Show which Stripe account thin.ly's and LevelCode's keys reach"
     task check: :environment do
       exit(1) unless StripeSplit::Setup.check
+    end
+
+    desc "Verify accounts, thin.ly prices, portal and webhook configuration without writing"
+    task preflight: :environment do
+      exit(1) unless StripeSplit::Setup.check(preflight: true)
     end
 
     desc "Copy thin.ly's products, prices, cancel-offer coupon and portal settings to its own account"
@@ -55,16 +61,19 @@ namespace :thinly do
       outcomes = StripeSplit::Balances.new(card_map: StripeSplit::CardMap.load(ENV["CARD_MAP"]), apply: apply.call).call
       puts outcomes.group_by(&:status).map { |status, list| "#{list.size} #{status}" }.join(", ").presence || "No balances to move."
       dry_run_note.call
+      exit(1) if outcomes.any? { |result| %i[error skipped].include?(result.status) }
     end
 
     desc "Move thin.ly's subscriptions to its own account (after the split; LIMIT=n per run)"
     task move_subscriptions: :environment do
-      limit = ENV["LIMIT"].presence&.to_i
+      limit = ENV["LIMIT"]
+      abort "Set LIMIT to a positive integer or omit it." if limit && !limit.match?(/\A[1-9]\d*\z/)
       outcomes = StripeSplit::Subscriptions.new(
-        card_map: StripeSplit::CardMap.load(ENV["CARD_MAP"]), apply: apply.call, limit: limit
+        card_map: StripeSplit::CardMap.load(ENV["CARD_MAP"]), apply: apply.call, limit: limit&.to_i
       ).call
       puts outcomes.group_by(&:status).map { |status, list| "#{list.size} #{status}" }.join(", ").presence || "Nothing to move."
       dry_run_note.call
+      exit(1) if outcomes.any? { |result| %i[error skipped].include?(result.status) }
     end
 
     desc "Check nothing of thin.ly's still bills through today's account (SINCE = when the cutover began)"
@@ -82,6 +91,7 @@ namespace :thinly do
 
     desc "Test mode only: stand in for Stripe's customer copy and write a mapping file (OUT=path)"
     task rehearsal_copy: :environment do
+      abort "Set APPLY=1 to create test customers and write a mapping file." unless apply.call
       StripeSplit::Rehearsal.copy_customers(path: ENV.fetch("OUT", Rails.root.join("tmp/rehearsal_card_map.csv").to_s))
     end
   end

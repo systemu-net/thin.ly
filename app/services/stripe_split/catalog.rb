@@ -62,6 +62,35 @@ module StripeSplit
       @result
     end
 
+    # Check the actual checkout lookup keys, not just migration metadata.
+    def self.verify_destination!
+      target = StripeSplit.target_opts
+      keys = PlanCatalog::PRICES.flat_map do |tier, intervals|
+        intervals.map { |interval, cents| [ PlanCatalog.lookup_key(tier, interval), [ interval, cents ] ] }
+      end.to_h
+      prices = Stripe::Price.list({ active: true, lookup_keys: keys.keys, limit: 100, expand: [ "data.product" ] }, target)
+                            .auto_paging_each.index_by(&:lookup_key)
+      keys.each do |key, (interval, cents)|
+        price = prices[key]
+        unless price && price.product.active && price.currency == "usd" && price.unit_amount == cents &&
+               price.recurring&.interval == interval && price.recurring.interval_count == 1
+          raise Error, "Check #{key}: expected an active USD #{interval}ly price of #{cents} cents."
+        end
+      end
+
+      portals = Stripe::BillingPortal::Configuration.list({ active: true, limit: 100 }, target).auto_paging_each
+      portal = portals.find { |item| item.metadata[:created_by] == CREATED_BY }
+      raise Error, "Missing the active thin.ly billing portal." unless portal
+      if StripeAccounts.split? && ENV["STRIPE_PORTAL_CONFIGURATION"] != portal.id
+        raise Error, "STRIPE_PORTAL_CONFIGURATION does not match the new thin.ly portal."
+      end
+      PORTAL_FEATURES.each do |feature, expected|
+        unless StripeFields.value(portal, :features, feature, :enabled) == expected[:enabled]
+          raise Error, "Check #{feature} in the thin.ly billing portal."
+        end
+      end
+    end
+
     # old price id → new price id, from the copies in thin.ly's account that can
     # still take a new subscription: the active ones.
     def self.price_map(target_opts = StripeSplit.target_opts)
@@ -76,6 +105,7 @@ module StripeSplit
     # renewing; nobody new can buy them. Refuses while any thin.ly subscription
     # is still on today's account, since moving it may need one of them.
     def self.archive_after_move(apply:, out: $stdout)
+      StripeSplit.accounts!
       left = Reconcile.new(since: Time.current, out: out).still_on_old_account
       if left.any?
         raise Error, "#{left.size} thin.ly #{"subscription".pluralize(left.size)} still on today's account; " \

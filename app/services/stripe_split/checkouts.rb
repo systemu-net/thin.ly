@@ -23,13 +23,12 @@ module StripeSplit
     # be) and no completed checkout is still on its way.
     def close(apply:, out: $stdout, now: Time.current)
       raise Error, "Run this before turning STRIPE_SPLIT on: after it, LevelCode's handler claims these events." if StripeAccounts.split?
-      if apply && !StripeAccounts.billing_frozen?
-        raise Error, "Freeze thin.ly's billing first (THINLY_BILLING_FROZEN=true): until then new checkouts keep opening."
-      end
+      StripeSplit.require_freeze! if apply
+      StripeSplit.accounts! if apply
 
       source = StripeSplit.source_opts
-      open = Stripe::Checkout::Session.list({ status: "open", limit: 100 }, source).auto_paging_each.reject do |session|
-        levelcode_session?(session, source)
+      open = Stripe::Checkout::Session.list({ status: "open", limit: 100 }, source).auto_paging_each.select do |session|
+        thinly_session?(session, source)
       end
       open.each do |session|
         out.puts "  #{apply ? "expired" : "would expire"}: #{session.id} (#{session.customer || "no customer yet"})"
@@ -47,11 +46,16 @@ module StripeSplit
       (apply || open.empty?) && waiting.empty?
     end
 
-    # LevelCode's checkouts sell its plans; anything else open is thin.ly's.
-    def levelcode_session?(session, source)
-      Stripe::Checkout::Session.list_line_items(session.id, { limit: 100 }, source).auto_paging_each.any? do |line|
-        Levelcode.plan(line.price.try(:lookup_key).to_s).present?
+    # Classify the whole batch before expiring anything. An unknown or mixed
+    # checkout on the shared account needs an operator, not a guess.
+    def thinly_session?(session, source)
+      keys = Stripe::Checkout::Session.list_line_items(session.id, { limit: 100 }, source).auto_paging_each.map do |line|
+        line.price.try(:lookup_key).to_s
       end
+      return false if keys.any? && keys.all? { |key| Levelcode.plan(key) }
+      return true if keys.one? && PlanCatalog::TIERS.include?(keys.first.delete_suffix("_year"))
+
+      raise Error, "Cannot identify the owner of checkout #{session.id}; inspect it before proceeding."
     end
 
     # Completions that haven't reached thin.ly's endpoint: no claim yet, and

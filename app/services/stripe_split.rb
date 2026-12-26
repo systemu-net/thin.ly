@@ -72,11 +72,25 @@ module StripeSplit
     Stripe::Account.retrieve(nil, opts)
   end
 
-  # Never copy an account onto itself.
+  # Check the keys before making any API calls. Stripe account IDs alone
+  # cannot tell us whether we would be copying live data into test mode.
   def accounts!
-    source = account(source_opts)
-    target = account(target_opts)
+    from = source_opts
+    to = target_opts
+    raise Error, "Both Stripe keys must use the same mode." unless mode(from[:api_key]) == mode(to[:api_key])
+
+    source = account(from)
+    target = account(to)
     raise Error, "Both keys belong to #{label(source)}: there is nothing to move between." if source.id == target.id
+    if Rails.env.production? && !(target[:charges_enabled] && target[:payouts_enabled])
+      raise Error, "Check the new thin.ly account: charges and payouts must both be enabled."
+    end
+    if !StripeAccounts.split? && StripeAccounts.thinly_key != from[:api_key]
+      current = { api_key: StripeAccounts.thinly_key }
+      unless mode(current[:api_key]) == mode(from[:api_key]) && account(current).id == source.id
+        raise Error, "Before the split, thin.ly and LevelCode must use the same source account."
+      end
+    end
 
     [ source, target ]
   end
@@ -88,7 +102,15 @@ module StripeSplit
   end
 
   def mode(key)
-    key.to_s.match?(/\A(sk|rk)_test_/) ? "test mode" : "live mode"
+    mode = StripeAccounts.key_mode(key)
+    raise Error, "Missing or unrecognized Stripe secret key." unless mode
+    raise Error, "The production split requires live Stripe keys." if Rails.env.production? && mode != "live"
+
+    "#{mode} mode"
+  end
+
+  def require_freeze!
+    raise Error, "Freeze thin.ly's billing first (THINLY_BILLING_FROZEN=true)." unless StripeAccounts.billing_frozen?
   end
 
   # The value of a field on a Stripe object or a plain hash, whichever it is.
@@ -97,6 +119,10 @@ module StripeSplit
   end
 
   def apply?(value = ENV["APPLY"])
-    StripeAccounts.truthy?(value)
+    case value
+    when nil, "", "0" then false
+    when "1" then true
+    else raise Error, "Use APPLY=1 to write changes or omit APPLY for a dry run."
+    end
   end
 end

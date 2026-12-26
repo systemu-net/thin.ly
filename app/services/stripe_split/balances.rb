@@ -5,10 +5,8 @@ module StripeSplit
   # today's account to thin.ly's, as a matching pair of balance entries. Stripe's
   # customer copy doesn't carry balances.
   #
-  # A balance belongs to thin.ly unless the person also pays for LevelCode; then
-  # it can't be told apart and is listed for a person to decide. After a move the
-  # old balance is zero, so a rerun skips it, and the new entry carries an
-  # idempotency key in case a run stops between the two.
+  # Only move a balance on the person's thin.ly customer. Leave ambiguous
+  # shared balances for an operator. Both entries use stable retry keys.
   class Balances
     Outcome = Struct.new(:customer, :user_id, :cents, :status, :note, keyword_init: true)
 
@@ -20,6 +18,7 @@ module StripeSplit
 
     def call
       raise Error, "Turn STRIPE_SPLIT on first." if @apply && !StripeAccounts.split?
+      StripeSplit.require_freeze! if @apply
 
       StripeSplit.accounts!
       outcomes = []
@@ -41,12 +40,14 @@ module StripeSplit
 
     def move(customer)
       cents = customer.balance.to_i
-      user = User.find_by(levelcode_stripe_id: customer.id) || User.find_by(stripe_id: customer.id)
-      return outcome(customer, nil, cents, :skipped, "no thin.ly account") unless user
+      user = User.find_by(stripe_id: customer.id)
+      return outcome(customer, nil, cents, :skipped, "no matching thin.ly customer; decide by hand") unless user
+      if User.where(levelcode_stripe_id: customer.id).where.not(id: user.id).exists? || User.where(stripe_id: customer.id).where.not(id: user.id).exists?
+        return outcome(customer, user.id, cents, :skipped, "ambiguous customer ownership; decide by hand")
+      end
       return outcome(customer, user.id, cents, :skipped, "also pays for LevelCode; decide by hand") if levelcode_paying?(user)
 
       new_customer = @cards.customer(customer.id)
-      new_customer = user.stripe_id if user.stripe_id.present? && user.stripe_id != customer.id
       return outcome(customer, user.id, cents, :planned, "→ #{new_customer}") unless @apply
 
       currency = customer.try(:currency).presence || "usd"
@@ -58,7 +59,7 @@ module StripeSplit
       Stripe::Customer.create_balance_transaction(
         customer.id,
         { amount: -cents, currency: currency, description: "Moved to thin.ly's own billing account" },
-        source
+        source.merge(idempotency_key: "thinly-balance-source-#{customer.id}-#{cents}")
       )
       outcome(customer, user.id, cents, :moved, "→ #{new_customer}")
     rescue Stripe::StripeError => e

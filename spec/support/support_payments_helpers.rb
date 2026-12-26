@@ -63,8 +63,8 @@ module SupportPaymentsHelpers
 
   # POSTs `event` to the Connect webhook with a genuine Stripe signature for
   # CONNECT_SECRET, so the real verification code runs.
-  def post_connect_event(type, object, account:, id: "evt_#{SecureRandom.hex(8)}", secret: CONNECT_SECRET)
-    payload = { id: id, object: "event", type: type, account: account, data: { object: object } }.to_json
+  def post_connect_event(type, object, account:, id: "evt_#{SecureRandom.hex(8)}", secret: CONNECT_SECRET, livemode: false)
+    payload = { id: id, object: "event", type: type, account: account, livemode: livemode, data: { object: object } }.to_json
     timestamp = Time.now.to_i
     signature = OpenSSL::HMAC.hexdigest("SHA256", secret, "#{timestamp}.#{payload}")
     post "/api/v1/webhooks/connect", params: payload,

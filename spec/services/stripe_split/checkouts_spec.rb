@@ -21,6 +21,11 @@ RSpec.describe StripeSplit::Checkouts do
   def close(apply: true) = described_class.close(apply: apply, out: out)
 
   before do
+    ENV["STRIPE_SECRET_KEY"] = "sk_test_levelcode"
+    ENV["THINLY_NEXT_STRIPE_SECRET_KEY"] = "sk_test_thinly"
+    allow(Stripe::Account).to receive(:retrieve) do |_id, opts|
+      Stripe::Account.construct_from(id: opts == source ? "acct_levelcode" : "acct_thinly")
+    end
     ENV["LEVELCODE_STRIPE_SECRET_KEY"] = "sk_test_levelcode"
     ENV["THINLY_BILLING_FROZEN"] = "true"
     allow(Stripe::Checkout::Session).to receive(:list)
@@ -44,6 +49,13 @@ RSpec.describe StripeSplit::Checkouts do
 
     expect(Stripe::Checkout::Session).not_to have_received(:expire)
     expect(out.string).to include("would expire: cs_thinly")
+  end
+
+  it "leaves the entire batch alone if any checkout is unrecognized" do
+    allow(Stripe::Checkout::Session).to receive(:list_line_items).with("cs_levelcode", anything, source)
+      .and_return(list(Stripe::StripeObject.construct_from(price: { lookup_key: "other_product" })))
+    expect { close }.to raise_error(StripeSplit::Error, /cs_levelcode/)
+    expect(Stripe::Checkout::Session).not_to have_received(:expire)
   end
 
   it "holds the cutover while a completed checkout hasn't reached the app" do
@@ -71,6 +83,12 @@ RSpec.describe StripeSplit::Checkouts do
   it "won't run after the split, when LevelCode's handler claims these events" do
     ENV["STRIPE_SPLIT"] = "true"
     expect { close }.to raise_error(StripeSplit::Error, /before turning STRIPE_SPLIT on/)
+  end
+
+  it "does not expire open sessions if the staged key is missing" do
+    ENV.delete("THINLY_NEXT_STRIPE_SECRET_KEY")
+    expect { close }.to raise_error(StripeSplit::Error, /THINLY_NEXT/)
+    expect(Stripe::Checkout::Session).not_to have_received(:expire)
   end
 end
 # rubocop:enable Metrics/BlockLength

@@ -46,6 +46,68 @@ RSpec.describe "thin.ly Support API", type: :request do
     end
   end
 
+  describe "production creator payments" do
+    before do
+      allow(Rails.env).to receive(:production?).and_return(true)
+      ENV["SUPPORT_PAYMENTS_ENABLED"] = "true"
+      ENV["STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET"] = SupportPaymentsHelpers::CONNECT_SECRET
+      ENV["STRIPE_WEBHOOK_SIGNING_SECRET"] = "whsec_plans"
+      ENV["LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET"] = "whsec_levelcode"
+      ENV["STRIPE_SECRET_KEY"] = "sk_live_platform"
+      ENV["LEVELCODE_STRIPE_SECRET_KEY"] = "rk_live_levelcode"
+      ENV["STRIPE_SPLIT"] = "true"
+      StripeAccounts.verify!
+      stub_checkout_session_create
+    end
+
+    it "does not onboard or charge on the shared account even if the switch is on" do
+      ENV.delete("STRIPE_SPLIT")
+      expect(Stripe::Account).not_to receive(:create)
+      post "/api/v1/support/connect", headers: headers
+      expect(response).to have_http_status(:service_unavailable)
+
+      make_creator_ready(user)
+      post "/api/v1/profiles/alexrivera/support", params: { quantity: 1 }, as: :json
+      expect(response).to have_http_status(:service_unavailable)
+      expect(last_checkout).to be_nil
+    end
+
+    it "requires a distinct Connect secret and an unfrozen platform" do
+      expect(SupportPayments.enabled?).to be(true)
+      ENV["THINLY_BILLING_FROZEN"] = "true"
+      expect(SupportPayments.enabled?).to be(false)
+      ENV.delete("THINLY_BILLING_FROZEN")
+      [ nil, "whsec_plans", "whsec_levelcode" ].each do |secret|
+        ENV["STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET"] = secret
+        expect(SupportPayments.enabled?).to be(false)
+      end
+    end
+
+    it "credits a multiplayer goal once on verified live payment and removes a full refund" do
+      page = make_creator_ready(user, goal_title: "IronVane network multiplayer", goal_amount_cents: 50_000)
+      post "/api/v1/profiles/alexrivera/support", params: { quantity: 3 }, as: :json
+      expect(response).to have_http_status(:created)
+      support = page.supports.sole
+      account = user.creator_account.stripe_account_id
+      expect(last_checkout[:options][:stripe_account]).to eq(account)
+      expect(last_checkout[:params][:payment_intent_data][:application_fee_amount]).to eq(75)
+      expect(page.goal_raised_cents).to eq(0)
+
+      event = post_connect_event("checkout.session.completed", session_payload(support), account: account)
+      expect(response).to have_http_status(:ok)
+      expect(ProcessedStripeEvent.exists?(stripe_event_id: event)).to be(false)
+      expect(page.goal_raised_cents).to eq(0)
+
+      2.times { post_connect_event("checkout.session.completed", session_payload(support), account: account, livemode: true) }
+      expect(page.goal_raised_cents).to eq(1_500)
+      ENV.delete("SUPPORT_PAYMENTS_ENABLED")
+      refund = { id: "ch_1", amount: 1_500, amount_refunded: 1_500, refunded: true, payment_intent: support.reload.stripe_payment_intent_id }
+      post_connect_event("charge.refunded", refund, account: account, livemode: true)
+      expect(page.goal_raised_cents).to eq(0)
+      expect(support.reload).to be_refunded
+    end
+  end
+
   describe "the creator's side" do
     before { enable_support_payments }
 

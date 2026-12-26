@@ -4,8 +4,64 @@ One-time support ("buy me a coffee") on a creator's `thin.ly/@handle` page, paid
 straight into the creator's own Stripe account, with every payment attributed to
 the link, channel or campaign that brought the supporter.
 
-The code is in the app but **switched off**. Nothing is offered publicly, nothing
-is charged and no request reaches Stripe until you do the steps below.
+Creator checkout is **off by default**. Switching it off blocks new checkout
+and onboarding, not existing renewals, hosted sessions or webhook processing.
+
+## Stripe review
+
+Keep LevelCode on the original account. Create a separate **thin.ly platform**
+account from the [Dashboard](https://dashboard.stripe.com) account menu →
+**New account**. This is different from the creator account that would receive
+IronVane payments. Complete activation using the correct operating entity.
+Ask [Stripe Support](https://support.stripe.com/contact) to confirm the
+[restricted business](https://stripe.com/legal/restricted-businesses) scope
+before enabling payments. Account activation alone is not a review of each use.
+
+Draft for the operator to review and send (confirm the model and disclose
+the actual project owner, relationship to thin.ly and countries of operation):
+
+> Subject: thin.ly Connect platform and IronVane multiplayer crowdfunding review
+>
+> We run https://thin.ly, a creator profile platform with paid software
+> subscriptions. We plan to use Stripe Connect Standard accounts and direct
+> charges for one-time creator support, recurring memberships and digital
+> goods, with a 0-5% platform fee depending on the creator's plan.
+>
+> We also want to crowdfund development of network multiplayer for the
+> IronVane game on a thin.ly creator page. The proposed implementation takes
+> payments immediately and displays progress toward a goal, even if that goal
+> is never reached. It does not implement escrow, conditional collection,
+> investment returns or reward fulfillment.
+>
+> Can you confirm which of these activities you approve for this account,
+> including the appropriate recipient account for IronVane? What additional
+> information, policies, safeguards or onboarding steps do you need before
+> we process live payments? Can the SaaS billing move proceed separately?
+
+Record Stripe's answer outside the repository. Do not relabel crowdfunding as
+tips to avoid review. For rewards, preorders or all-or-nothing collection,
+revise the request and the implementation before launch.
+
+## IronVane rehearsal
+
+1. In an isolated sandbox, use a test creator, not the platform or LevelCode
+   as the recipient. Follow the test steps below. Check the intended creator,
+   currency, charges and payout status in Stripe.
+2. Set the headline to **Help build IronVane multiplayer** and goal title to
+   **Network multiplayer: first playable online match**. Set a budget-backed
+   target before publishing. The goal is a progress counter, not a payout
+   threshold. Editing the title or amount starts the counter over.
+3. For immediate support without rewards, proposed page text:
+   “Help fund networking, server hosting and playtesting for IronVane. Your
+   payment is collected now, even if we miss the goal. It is not a game
+   purchase or a promise of early access.” Include the refund policy and
+   contact information. Keep the page disabled until approved.
+4. Create separate tracked links per channel in a Supporters campaign.
+   Verify the paid contribution counts once after browser return and webhook
+   redelivery, and drops out after a full refund. The goal counts paid
+   one-time support since it started, before fees, not memberships or shop
+   sales. Keep thin.ly promotion separate from IronVane funding: use a
+   separate campaign and destination for thin.ly signups.
 
 ## How the money moves
 
@@ -34,16 +90,21 @@ is charged and no request reaches Stripe until you do the steps below.
 
 ## Before you switch it on
 
+In production complete [the billing migration](DEPLOY_CHECKLIST.md#j1-thinlys-account-stripe-dashboard)
+first. Run `prod rails thinly:stripe:preflight` after setup and again after
+cutover. Match both account IDs, verify signed event delivery and confirm
+the switch is appropriate **for all creators**, not only the game.
+
 1. **Enable Connect** on the platform Stripe account (Dashboard → Connect → Get
    started) and choose **Standard** accounts. Fill in the platform profile and
    branding — Stripe will not create connected accounts until that is done.
-2. **Add a Connect webhook endpoint** (Dashboard → Developers → Webhooks → Add
-   endpoint):
+2. **Check the Connect webhook endpoint** created in J3. Don't duplicate it.
    - URL: `https://thin.ly/api/v1/webhooks/connect`
    - Listen to: **Events on Connected accounts** (not "your account")
-   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-     `checkout.session.async_payment_failed`, `checkout.session.expired`,
-     `charge.refunded`, `account.updated`
+   - Events: the complete `StripeSplit::CONNECT_EVENTS` list in
+     [stripe_split.rb](app/services/stripe_split.rb), including memberships
+     and refunds. Test events sent to a production Connect URL are ignored.
+     [Stripe Connect webhooks](https://docs.stripe.com/connect/webhooks?accounts-namespace=v1)
 
    This is a **separate endpoint with its own signing secret**. The existing
    `/api/v1/webhooks` endpoint (thin.ly's own subscriptions) is untouched and

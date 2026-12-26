@@ -22,7 +22,25 @@ module SupportPayments
   # With it off nothing is charged, nothing is offered publicly, and no
   # request reaches Stripe.
   def enabled?
-    ENV["SUPPORT_PAYMENTS_ENABLED"] == "true"
+    ENV["SUPPORT_PAYMENTS_ENABLED"] == "true" && (!Rails.env.production? || launch_blocker.nil?)
+  end
+
+  # Never onboard creators on LevelCode's account. The boot check already
+  # verifies the two billing keys and plan signing secrets after the split.
+  def launch_blocker
+    return "Complete STRIPE_SPLIT first." unless StripeAccounts.split?
+    return "Billing is frozen." if StripeAccounts.billing_frozen?
+
+    connect_secret_error
+  end
+
+  def connect_secret_error
+    return "Set STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET." if connect_webhook_secret.blank?
+    if [ StripeAccounts.thinly_webhook_secret, StripeAccounts.levelcode_webhook_secret ].include?(connect_webhook_secret)
+      return "Use a separate signing secret for connected accounts."
+    end
+
+    nil
   end
 
   # Where supporters and creators are sent back to after Stripe.

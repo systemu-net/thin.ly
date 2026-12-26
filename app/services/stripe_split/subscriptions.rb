@@ -59,6 +59,7 @@ module StripeSplit
         raise Error, "Turn STRIPE_SPLIT on first: until then thin.ly still bills through today's account."
       end
 
+      StripeSplit.require_freeze! if @apply
       StripeSplit.accounts!
       @prices = Catalog.price_map(target)
       @outcomes = []
@@ -86,7 +87,7 @@ module StripeSplit
     def move(row)
       if (moved = find_on_target(row.subscription_id))
         old_id = metadata(moved)[MIGRATED_FROM]
-        note = old_id ? retire_old!(old_id, moved.id, moved.customer) : nil
+        note = old_id ? retire_old!(old_id, moved) : nil
         return outcome(row, moved.id, :done, [ "already on thin.ly's account", note ].compact.join("; "), old_id: old_id)
       end
 
@@ -103,9 +104,10 @@ module StripeSplit
       return outcome(row, nil, :planned, describe(old, plan), old_id: old.id) unless @apply
 
       created = find_copy(plan[:customer], old.id) || create_copy(plan, old)
+      verify_copy!(created, old, plan[:customer], plan[:price])
       pause!(created, old)
       write_row!(row, created, plan)
-      retired = retire_old!(old.id, created.id, plan[:customer])
+      retired = retire_old!(old.id, created)
       outcome(row, created.id, :moved, [ describe(old, plan), retired ].compact.join("; "), old_id: old.id)
     rescue Stripe::StripeError => e
       outcome(row, nil, :error, "#{e.class}: #{e.message}", old_id: row.subscription_id)
@@ -227,11 +229,14 @@ module StripeSplit
     # Ends the old subscription if it is still running, carrying pending
     # proration items over and keeping the customer's other invoices collecting.
     # Returns a note for the report, or nil.
-    def retire_old!(old_id, new_id, target_customer)
+    def retire_old!(old_id, replacement)
       old = Stripe::Subscription.retrieve(old_id, source)
       return finish_restoring(old) if old.status == "canceled"
+      verify_copy!(replacement, old, @cards.customer(old.customer), @prices[old.items.data.first.price.id])
       return "old #{old_id} still running (dry run)" unless @apply
 
+      target_customer = replacement.customer
+      new_id = replacement.id
       notes = []
       carried = carry_pending_items!(old, target_customer)
       notes << "carried #{format_cents(carried)} of pending proration over as balance" if carried.nonzero?
@@ -418,9 +423,22 @@ module StripeSplit
       Stripe::Coupon.create(params.compact, target).id
     end
 
+    # A retry can find an earlier copy even if it failed to activate or was
+    # canceled manually. Never retire the working subscription in that case.
+    def verify_copy!(copy, old, customer, price)
+      return if MOVABLE.include?(copy.status) && metadata(copy)[MIGRATED_FROM] == old.id &&
+                copy.customer == customer && price.present? && copy.items.data.one? &&
+                copy.items.data.first.price.id == price && old.items.data.one? &&
+                !Levelcode.plan(old.items.data.first.price.lookup_key.to_s)
+
+      raise Error, "Check replacement #{copy.id} for #{old.id} before retiring the original."
+    end
+
     def find_on_target(subscription_id)
       Stripe::Subscription.retrieve(subscription_id, target)
-    rescue Stripe::InvalidRequestError
+    rescue Stripe::InvalidRequestError => e
+      raise unless e.http_status == 404 || e.code == "resource_missing"
+
       nil
     end
 
