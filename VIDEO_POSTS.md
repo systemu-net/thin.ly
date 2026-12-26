@@ -7,10 +7,13 @@ attempts per creator per hour within the existing media limit.
 
 ## thin.ly Studio
 
-Open Studio in an empty New post composer. Build in Public ends with a QR
-code for the signed-in creator; Promote thin.ly links to thin.ly with
-"You create. thin.ly takes care of the rest." above its QR code. Both
-can export as-is. Adding media replaces the initial graphic scenes.
+Start in **New post** with text or **Add photos or videos**. Once the
+media is ready, expand **Made for you** and choose **Edit** on the
+highlight video to open Studio. A mixed selection opens the highlight
+preview directly. Ordinary posts never need the editor.
+Build in Public can end with a QR code for the signed-in creator;
+Promote thin.ly links to thin.ly with "You create. thin.ly takes care
+of the rest." above its QR code.
 The timeline lives in the browser, not in saved post drafts. Download the
 finished MP4 or choose **Use in post** before leaving the editor.
 
@@ -22,25 +25,37 @@ finished MP4 or choose **Use in post** before leaving the editor.
   support. Mute all clips to export without AAC.
 - Deploy the Rails endpoint and 9:16 support before updating onetime.
   No new flag or migration. Authenticated creators with posts enabled get
-  templates and upload eligibility from `GET /api/v1/posts/studio`. Source
-  files stay local. Only **Use in post** uploads the result, through the
+  templates and upload eligibility from `GET /api/v1/posts/studio`. Additional
+  clips imported in the editor stay local. **Use in post** uploads the export through the
   existing video checks and moderation. It does not publish the post.
 
 To test, combine an IronVane gameplay MP4 and a still, trim and reorder
-them, then download both that video and the standalone thin.ly promo.
+them, then export both the build and the Promote thin.ly version.
 Check each closing QR destination and run the integration suite below
 with `IRONVANE_VIDEO_DIR` set to the directory of exported MP4s.
 
 ### Made for you
 
 In New post, newly selected JPEG, PNG and WebP photos and single MP4s
-upload as usual. Once all are ready, the composer suggests two alternate
+upload as usual. Once all are ready, the composer suggests five alternate
 looks for the selected photo and renders a short video in the browser.
+Suggestions start collapsed and leave the original selected. Caption
+generation uses one AI run only on request. If the creator keeps typing
+before the response arrives, the suggestion appears separately.
 Held, failed and existing attached assets are not used. Selecting several
 files including an MP4 at once instead makes a local-only timeline:
 no individual source is uploaded. Choose **Use video** to upload the
 result or download it locally. Publication is always a separate action.
 
+- The first suggestion is a recommendation, not an automatic edit. Game
+  and artwork hints favor Prism, food favors Golden, and portraits favor
+  Film. Local color and light prioritize Noir, Golden or Vivid otherwise.
+  Post looks keep the original composition; adjust framing separately.
+- Choose a look, adjust strength, and drag the divider in **Compare**.
+  **Save before & after** makes a labeled split image for sharing.
+  Native sharing, when available, is opt-in. Neither action replaces the
+  original or publishes it. **Use this photo** and regular downloads
+  produce only the edited image, without a divider or branding.
 - Brightness, color, contrast, framing and clip selection use small local
   samples. No face generation, identity detection or new AWS analysis.
   When enabled, the existing alt-text request also returns an optional
@@ -55,6 +70,24 @@ result or download it locally. Publication is always a separate action.
 - The profile camera separately previews supported pictures locally
   before sending only the chosen version through the avatar uploader.
   Other formats follow their existing uploader without Studio previews.
+
+#### Why five looks?
+
+The [2017 Instagram ranking](https://www.digitaltrends.com/social-media/instagrams-2017-trends-list/)
+listed Clarendon, Gingham, Juno, Lark and Moon. Instagram has since
+[expanded its range](https://about.fb.com/news/2023/11/new-ways-to-create-content-on-instagram/).
+[VSCO's 2023 usage data](https://vsco.co/vsco/journal/vsco-snapshot-2023)
+favored film and lighting adjustments. These are platform snapshots,
+not a current cross-platform ranking. [VSCO](https://www.vsco.co/learn/vsco-for-free)
+also offers photo-specific suggestions and adjustable presets.
+
+The design goal is to reduce browsing and make differences obvious on
+the creator's own photo. The previous two suggestions relied on similar
+tonal corrections. The five new treatments cover cool saturation, faded
+film, warmth, monochrome and a graphic blue/coral palette inspired by
+[Pinterest's color trends](https://newsroom.pinterest.com/news/from-cool-blue-to-persimmon-meet-the-2026-pinterest-palette/).
+Show them together with the original, then let the creator share the
+transformation without having to publish the draft.
 
 To repeat the integration tests, put only exported MP4s in a directory
 and set `STUDIO_PHOTO` to the downloaded enhanced WebP:
