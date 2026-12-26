@@ -3,6 +3,7 @@
 # Table name: post_likes
 #
 #  id         :bigint           not null, primary key
+#  reaction   :string           default("heart"), not null
 #  created_at :datetime         not null
 #  updated_at :datetime         not null
 #  post_id    :bigint           not null
@@ -22,6 +23,9 @@
 # A like on a post (CREATOR_PAGES.md §1, phase 4). Made and removed through
 # Engagement, which keeps `posts.likes_count` in step.
 class PostLike < ApplicationRecord
+  REACTIONS = %w[heart thumbs_up smile laugh wow fire].freeze
+
+  validates :reaction, inclusion: { in: REACTIONS }
   belongs_to :post, inverse_of: :likes
   belongs_to :user
 end

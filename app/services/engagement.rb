@@ -20,8 +20,16 @@ module Engagement
   module_function
 
   # => true when this made the like, false when it was already there.
-  def like!(post, user)
-    made = add!(PostLike, { post_id: post.id, user_id: user.id }, %i[post_id user_id]) { bump!(:likes, post.id, 1) }
+  # Older clients send no reaction. A repeat like must preserve the choice.
+  def like!(post, user, reaction: nil)
+    key = { post_id: post.id, user_id: user.id }
+    made = PostLike.transaction do
+      created = add!(PostLike, key.merge(reaction: reaction || "heart"), %i[post_id user_id]) { bump!(:likes, post.id, 1) }
+      if !created && reaction
+        PostLike.where(key).where.not(reaction: reaction).update_all(reaction: reaction, updated_at: Time.current)
+      end
+      created
+    end
     SocialNotices.liked!(post, by: user) if made
     made
   end
@@ -54,8 +62,23 @@ module Engagement
     end
   end
 
+  # One grouped read for a whole page. Only aggregate totals go to other viewers.
+  def reaction_counts_for(posts)
+    counts = {}
+    PostLike.where(post_id: posts.map(&:id)).group(:post_id, :reaction).count.each do |(id, kind), total|
+      (counts[id] ||= {})[kind] = total
+    end
+    counts
+  end
+
+  def reactions_for(posts, user)
+    return {} unless user
+
+    PostLike.where(user_id: user.id, post_id: posts.map(&:id)).pluck(:post_id, :reaction).to_h
+  end
+
   # What this person has done to each post, in four queries however many:
-  # { post_id => { liked:, saved:, following:, owner: } }. Empty when signed
+  # { post_id => { liked:, reaction:, saved:, following:, owner: } }. Empty when signed
   # out. `owner`: it's their own post, so no Follow beside their name (posts
   # by many creators, as on a #tag's page, can't go by the page instead).
   def states_for(posts, user)
@@ -63,12 +86,12 @@ module Engagement
     return {} if user.nil? || posts.empty?
 
     ids = posts.map(&:id)
-    liked = PostLike.where(user_id: user.id, post_id: ids).pluck(:post_id).to_set
+    reactions = reactions_for(posts, user)
     saved = PostSave.where(user_id: user.id, post_id: ids).pluck(:post_id).to_set
     following = Follow.where(follower_id: user.id, profile_id: posts.map(&:profile_id).uniq).pluck(:profile_id).to_set
     own = Profile.where(user_id: user.id).pluck(:id).to_set
     posts.to_h do |post|
-      [ post.id, { liked: liked.include?(post.id), saved: saved.include?(post.id),
+      [ post.id, { liked: reactions.key?(post.id), reaction: reactions[post.id], saved: saved.include?(post.id),
                    following: following.include?(post.profile_id), owner: own.include?(post.profile_id) } ]
     end
   end

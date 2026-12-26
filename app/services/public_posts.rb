@@ -27,7 +27,7 @@ module PublicPosts
 
   # `access` (PostAccess) decides which members-only tiles open for this
   # visitor; without it they're all locked.
-  def page(profile, cursor: nil, limit: PAGE_SIZE, access: nil, exclusives: false)
+  def page(profile, cursor: nil, limit: PAGE_SIZE, access: nil, viewer: nil, exclusives: false)
     after = decode(cursor)
     posts = scope(profile)
     posts = posts.where(audience: "members") if exclusives
@@ -38,9 +38,15 @@ module PublicPosts
     rows = stream.limit(limit + 1).to_a
     more = rows.size > limit
     rows = rows.first(limit)
+    visible = (pinned + rows).select { |post| !post.members_only? || access&.can_see?(post) }
+    counts = Engagement.reaction_counts_for(visible)
+    choices = Engagement.reactions_for(visible, viewer)
+    tile = lambda do |post|
+      PostPresenter.tile(post, access: access, reactions: counts.fetch(post.id, {}), viewer_reaction: choices[post.id])
+    end
     {
-      pinned: pinned.map { |post| PostPresenter.tile(post, access: access) },
-      posts: rows.map { |post| PostPresenter.tile(post, access: access) },
+      pinned: pinned.map(&tile),
+      posts: rows.map(&tile),
       next_cursor: more ? encode(rows.last) : nil
     }
   end

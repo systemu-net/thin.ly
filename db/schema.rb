@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_12_24_000003) do
+ActiveRecord::Schema[8.1].define(version: 2026_12_25_000001) do
   # These are extensions that must be enabled in order to support this database
   enable_extension "pg_catalog.plpgsql"
   enable_extension "pg_trgm"
@@ -684,8 +684,10 @@ ActiveRecord::Schema[8.1].define(version: 2026_12_24_000003) do
     t.bigint "user_id", null: false
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "reaction", default: "heart", null: false
     t.index ["post_id", "user_id"], name: "index_post_likes_on_post_id_and_user_id", unique: true
     t.index ["user_id"], name: "index_post_likes_on_user_id"
+    t.check_constraint "reaction::text = ANY (ARRAY['heart'::character varying, 'thumbs_up'::character varying, 'smile'::character varying, 'laugh'::character varying, 'wow'::character varying, 'fire'::character varying]::text[])", name: "post_likes_valid_reaction"
   end
 
   create_table "post_saves", force: :cascade do |t|

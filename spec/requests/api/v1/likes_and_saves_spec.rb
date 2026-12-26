@@ -19,21 +19,55 @@ RSpec.describe "Likes and saves", type: :request do
   it "likes once however often it's sent, and takes it back" do
     2.times { post "#{path}/like", headers: auth_headers(fan) }
     expect(response).to have_http_status(:ok)
-    expect(response.parsed_body).to eq("liked" => true, "likes_count" => 1)
+    expect(response.parsed_body).to include("liked" => true, "likes_count" => 1, "reaction" => "heart", "reaction_counts" => { "heart" => 1 })
     expect(photo_post.reload.likes_count).to eq(1)
 
     get path, headers: auth_headers(fan)
     expect(response.parsed_body["post"]).to include(
       "likes_count" => 1, "comments_count" => 0,
-      "viewer" => { "liked" => true, "saved" => false, "following" => false, "owner" => false },
+      "viewer" => { "liked" => true, "reaction" => "heart", "saved" => false, "following" => false, "owner" => false },
       "comments" => { "mode" => "everyone", "rule" => "open" }
     )
     get path, headers: auth_headers(creator)
     expect(response.parsed_body.dig("post", "viewer", "owner")).to be(true)
 
     2.times { delete "#{path}/like", headers: auth_headers(fan) }
-    expect(response.parsed_body).to eq("liked" => false, "likes_count" => 0)
+    expect(response.parsed_body).to include("liked" => false, "likes_count" => 0, "reaction" => nil, "reaction_counts" => {})
     expect(photo_post.reload.likes_count).to eq(0)
+  end
+
+  it "switches reactions without adding likes, duplicate notices or revealing viewer choices" do
+    post "#{path}/like", params: { reaction: "thumbs_up" }, headers: auth_headers(fan), as: :json
+    expect(response.parsed_body).to include("reaction_counts" => { "thumbs_up" => 1 })
+    creator.notifications.update_all(read_at: Time.current)
+    %w[heart smile laugh wow fire fire].each do |reaction|
+      post "#{path}/like", params: { reaction: reaction }, headers: auth_headers(fan), as: :json
+      expect(response.parsed_body).to include("likes_count" => 1, "reaction" => reaction, "reaction_counts" => { reaction => 1 })
+    end
+    post "#{path}/like", headers: auth_headers(fan)
+    expect(response.parsed_body["reaction"]).to eq("fire")
+    expect(creator.notifications.unread.count).to eq(0)
+    expect(photo_post.reload.likes_count).to eq(1)
+
+    Engagement.like!(photo_post, creator)
+    get path, headers: auth_headers(fan)
+    expect(response.parsed_body.dig("post", "viewer", "reaction")).to eq("fire")
+    get "/api/v1/profiles/maria/posts", headers: auth_headers(creator)
+    expect(response.parsed_body["posts"].sole).to include("viewer_reaction" => "heart", "reaction_counts" => { "heart" => 1, "fire" => 1 })
+    get "/api/v1/profiles/maria"
+    expect(response.parsed_body.dig("grid", "posts").sole).to include("viewer_reaction" => nil, "likes_count" => 2)
+
+    delete "#{path}/like", headers: auth_headers(fan)
+    expect(response.parsed_body).to include("reaction_counts" => { "heart" => 1 }, "likes_count" => 1, "reaction" => nil)
+  end
+
+  it "rejects invalid reactions without modifying an existing like" do
+    Engagement.like!(photo_post, fan)
+    [ nil, "unknown", [ "smile" ] ].each do |invalid|
+      post "#{path}/like", params: { reaction: invalid }, headers: auth_headers(fan), as: :json
+      expect(response).to have_http_status(:unprocessable_content)
+    end
+    expect(photo_post.likes.sole.reaction).to eq("heart")
   end
 
   it "shows counts to everyone and leaves out the viewer block when signed out" do
@@ -75,7 +109,7 @@ RSpec.describe "Likes and saves", type: :request do
 
     it "lets the creator like their own post without telling them" do
       post "#{path}/like", headers: auth_headers(creator)
-      expect(response.parsed_body).to eq("liked" => true, "likes_count" => 1)
+      expect(response.parsed_body).to include("liked" => true, "likes_count" => 1, "reaction" => "heart", "reaction_counts" => { "heart" => 1 })
       expect(Notification.where(kind: "post.liked")).to be_empty
     end
 
@@ -103,7 +137,12 @@ RSpec.describe "Likes and saves", type: :request do
       locked = publish_post(members, caption: "For members", audience: "members", min_tier: tier)
       locked_path = "/api/v1/profiles/demo/posts/#{locked.code}"
 
-      post "#{locked_path}/like", headers: auth_headers(fan)
+      Engagement.like!(locked, members.user, reaction: "wow")
+      get locked_path, headers: auth_headers(fan)
+      expect(response.parsed_body.dig("post", "reaction_counts")).to be_nil
+      get "/api/v1/profiles/demo/posts", headers: auth_headers(fan)
+      expect(response.parsed_body["posts"].sole).not_to have_key("reaction_counts")
+      post "#{locked_path}/like", params: { reaction: "wow" }, headers: auth_headers(fan)
       expect(response).to have_http_status(:forbidden)
       expect(response.parsed_body["error"]).to eq("This post is for members.")
 

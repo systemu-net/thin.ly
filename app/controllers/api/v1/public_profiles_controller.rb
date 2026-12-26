@@ -29,7 +29,7 @@ module Api
           # profile, so the page paints in one request.
           access = PostAccess.new(@profile, current_user)
           if PublicPosts.visible_to?(@profile, current_user)
-            @grid = PublicPosts.page(@profile, access: access)
+            @grid = PublicPosts.page(@profile, access: access, viewer: current_user)
             @posts_count = PublicPosts.scope(@profile).count
             @exclusives_count = PublicPosts.scope(@profile).where(audience: "members").count if @profile.members_enabled?
             @highlights = PublicPosts.highlights(@profile)

@@ -27,7 +27,7 @@ module Api
         exclusives = params[:audience] == "members"
         return head :not_found if exclusives && !@profile.members_enabled?
 
-        render json: PublicPosts.page(@profile, cursor: params[:cursor], access: access, exclusives: exclusives)
+        render json: PublicPosts.page(@profile, cursor: params[:cursor], access: access, viewer: current_user, exclusives: exclusives)
       end
 
       # Phase 4: with what this visitor has done (liked, saved, following) and
@@ -36,6 +36,7 @@ module Api
         support = SupportPayments::PublicBlock.card(@profile) if params[:with] == "support" || !access.can_see?(@post)
         post = PostPresenter.full(
           @post, profile: @profile, neighbours: PublicPosts.neighbours(@profile, @post), access: access, support: support,
+          reactions: Engagement.reaction_counts_for([ @post ]).fetch(@post.id, {}),
           state: Engagement.states_for([ @post ], current_user)[@post.id], comment_rule: engagement.comment_rule
         )
         # A writer's own held comments count for them, as if they went through.
