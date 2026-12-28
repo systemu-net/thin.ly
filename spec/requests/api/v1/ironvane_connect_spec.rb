@@ -20,11 +20,8 @@ RSpec.describe "IronVane Connect rehearsal", type: :request do
   end
 
   before do
-    ENV.update("STRIPE_SPLIT" => "true", "SUPPORT_PAYMENTS_ENABLED" => "true",
-               "STRIPE_SECRET_KEY" => "sk_test_thinly", "LEVELCODE_STRIPE_SECRET_KEY" => "sk_test_levelcode",
-               "STRIPE_WEBHOOK_SIGNING_SECRET" => "whsec_plans", "LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET" => "whsec_levelcode",
-               "STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET" => SupportPaymentsHelpers::CONNECT_SECRET)
-    StripeAccounts.verify!
+    configure_connect_test_accounts
+    ENV["SUPPORT_PAYMENTS_ENABLED"] = "true"
     allow(Stripe.config).to receive(:api_key).and_return(StripeAccounts.thinly_key)
     transport = instance_double(Stripe::ConnectionManager)
     allow(Stripe::APIRequestor).to receive(:default_connection_manager).and_return(transport)
@@ -158,6 +155,52 @@ RSpec.describe "IronVane Connect rehearsal", type: :request do
     allow(Stripe::Checkout::Session).to receive(:retrieve).and_call_original
     deliver("charge.refunded", refund(200), id: id)
     expect(raised).to eq(800)
+  end
+
+  { "SUPPORT_PAYMENTS_ENABLED" => "false", "THINLY_BILLING_FROZEN" => "true" }.each do |setting, value|
+    context "with #{setting}=#{value}" do
+      it "blocks new checkouts but verifies refunds for a checkout already started" do
+        support = start_support
+        ENV[setting] = value
+        post "#{path}/support", params: { quantity: 2 }, as: :json
+        expect(response).to have_http_status(:service_unavailable)
+        deliver("charge.refunded", refund(1_000))
+        expect(support.reload).to be_refunded
+      end
+
+      it "verifies the first invoice before Checkout and syncs renewal fees and refunds" do
+        membership = create_membership(creator.profile, member: fan, status: "incomplete", amount_cents: 1_000,
+                                       stripe_subscription_id: nil, stripe_checkout_session_id: session[:id])
+        session.merge!(mode: "subscription", subscription: "sub_1", customer: membership.stripe_customer_id)
+        first = invoice_payload(membership, id: "in_1").except(:application_fee_amount)
+        first[:parent][:subscription_details] = { subscription: "sub_1", metadata: { kind: "membership", membership_id: membership.id.to_s } }
+        ENV[setting] = value
+        perform_enqueued_jobs { deliver("invoice.paid", first) }
+        expect(membership.reload).to have_attributes(status: "active", stripe_subscription_id: "sub_1", total_paid_cents: 800)
+        expect(membership.payments.sole).to have_attributes(fee_cents: 50, refunded_cents: 200)
+
+        renewal = invoice_payload(membership, id: "in_2").except(:application_fee_amount)
+        perform_enqueued_jobs { deliver("invoice.paid", renewal) }
+        expect(membership.payments.find_by!(stripe_invoice_id: "in_2")).to have_attributes(fee_cents: 50, stripe_payment_intent_id: "pi_2")
+        expect(membership.reload.total_paid_cents).to eq(1_800)
+      end
+    end
+  end
+
+  it "leaves early refunds retryable without looking up sessions under unsafe account settings" do
+    support = start_support
+    ENV["THINLY_BILLING_FROZEN"] = "true"
+    expect(Stripe::Checkout::Session).not_to receive(:retrieve)
+    [ [ "STRIPE_SPLIT", "false" ], [ "STRIPE_SECRET_KEY", "sk_test_levelcode" ],
+      [ "STRIPE_SECRET_KEY", "sk_live_other" ], [ "STRIPE_WEBHOOK_SIGNING_SECRET", SupportPaymentsHelpers::CONNECT_SECRET ] ].each do |key, value|
+      previous = ENV[key]
+      ENV[key] = value
+      id = post_connect_event("charge.refunded", refund(1_000), account: account)
+      expect(response).to have_http_status(:internal_server_error)
+      expect(ProcessedStripeEvent.already_processed?(id)).to be(false)
+      ENV[key] = previous
+    end
+    expect(support.reload).to be_pending
   end
 
   it "records a first invoice before Checkout, a monthly renewal, refund and cancellation separately from the goal" do

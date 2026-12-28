@@ -58,7 +58,7 @@ module SupportPayments
           order = candidate
         elsif candidate&.status == "pending" && candidate.stripe_checkout_session_id.present?
           # Leave the event unclaimed until we can verify the payment.
-          raise SupportPayments::Unavailable, "Cannot verify a pending refund" unless SupportPayments.enabled?
+          raise Unavailable, "Cannot verify a pending refund" if SupportPayments.reconciliation_blocker
 
           session = Stripe::Checkout::Session.retrieve(candidate.stripe_checkout_session_id, { stripe_account: candidate.stripe_account_id })
           return unless session.payment_intent == intent
@@ -100,7 +100,7 @@ module SupportPayments
       return unless candidate && from_creators_account?(candidate)
       return candidate.apply_refund!(@object) if candidate.stripe_payment_intent_id == intent
       return if candidate.stripe_payment_intent_id.present? || candidate.stripe_checkout_session_id.blank?
-      raise Unavailable, "Cannot verify a pending refund" unless SupportPayments.enabled?
+      raise Unavailable, "Cannot verify a pending refund" if SupportPayments.reconciliation_blocker
 
       session = Stripe::Checkout::Session.retrieve(candidate.stripe_checkout_session_id, { stripe_account: @event.account })
       return unless session.payment_intent == intent

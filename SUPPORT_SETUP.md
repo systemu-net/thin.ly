@@ -173,7 +173,10 @@ the switch is appropriate **for all creators**, not only the game.
    Until `STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET` is set the webhook answers 503
    and trusts nothing. Until `SUPPORT_PAYMENTS_ENABLED` is exactly `"true"` the
    connect and checkout endpoints answer 503 and the public profile returns
-   `"support": null`.
+   `"support": null`. Turning the switch off or setting
+   `THINLY_BILLING_FROZEN=true` pauses new checkouts, not existing subscriptions.
+   Keep the split credentials, Connect webhook and Sidekiq running so refunds
+   and membership renewals can still be verified and recorded.
 4. Run the migrations (`bin/rails db:migrate`): `creator_accounts`,
    `support_pages`, `supports`.
 

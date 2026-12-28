@@ -8,6 +8,14 @@ module SupportPaymentsHelpers
     allow(SupportPayments).to receive(:enabled?).and_return(true)
   end
 
+  def configure_connect_test_accounts
+    ENV.update("STRIPE_SPLIT" => "true",
+               "STRIPE_SECRET_KEY" => "sk_test_thinly", "LEVELCODE_STRIPE_SECRET_KEY" => "sk_test_levelcode",
+               "STRIPE_WEBHOOK_SIGNING_SECRET" => "whsec_plans", "LEVELCODE_STRIPE_WEBHOOK_SIGNING_SECRET" => "whsec_levelcode",
+               "STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET" => CONNECT_SECRET)
+    StripeAccounts.verify!
+  end
+
   # A creator whose Stripe account can take payments and whose page is on.
   def make_creator_ready(user, handle: nil, **page_attributes)
     user.profile.update!(handle: handle) if handle

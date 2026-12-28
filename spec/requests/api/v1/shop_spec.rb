@@ -22,7 +22,7 @@ RSpec.describe "Creator shop", type: :request do
 
   before do
     stub_checkout_session_create
-    allow(SupportPayments).to receive(:connect_webhook_secret).and_return(SupportPaymentsHelpers::CONNECT_SECRET)
+    configure_connect_test_accounts
   end
 
   def file(bytes = pdf)
@@ -454,30 +454,33 @@ RSpec.describe "Creator shop", type: :request do
     expect(ShopOrder.sole.click_id).to be_nil
   end
 
-  it "keeps a refund received before checkout completion final" do
+  it "keeps an early refund final even if new checkouts have been disabled" do
     buy(listing)
+    allow(SupportPayments).to receive(:enabled?).and_call_original
+    expect(SupportPayments.enabled?).to be(false)
     order = ShopOrder.sole
     session = Stripe::Checkout::Session.construct_from(paid(order))
     allow(Stripe::Checkout::Session).to receive(:retrieve).and_return(session)
     refund = { id: "ch_3", payment_intent: session.payment_intent, metadata: session.metadata.to_hash, amount_refunded: order.amount_cents }
     post_connect_event("charge.refunded", refund, account: account)
+    expect(response).to have_http_status(:ok)
     complete(order)
     expect(order.status).to eq("refunded")
     expect(order).not_to be_downloadable
   end
 
-  it "does not consume a pending refund while payments are switched off" do
+  it "leaves a pending refund retryable until the split account is configured" do
     buy(listing)
     order = ShopOrder.sole
     session = Stripe::Checkout::Session.construct_from(paid(order))
     refund = { id: "ch_4", payment_intent: session.payment_intent, metadata: session.metadata.to_hash, amount_refunded: order.amount_cents }
-    allow(SupportPayments).to receive(:enabled?).and_return(false)
+    ENV["STRIPE_SPLIT"] = "false"
     allow(Stripe::Checkout::Session).to receive(:retrieve).and_return(session)
     event_id = post_connect_event("charge.refunded", refund, account: account)
     expect(response).to have_http_status(:internal_server_error)
     expect(Stripe::Checkout::Session).not_to have_received(:retrieve)
 
-    allow(SupportPayments).to receive(:enabled?).and_return(true)
+    ENV["STRIPE_SPLIT"] = "true"
     post_connect_event("charge.refunded", refund, account: account, id: event_id)
     expect(response).to have_http_status(:ok)
     complete(order)

@@ -147,7 +147,7 @@ module Memberships
       return unless candidate && from_creators_account?(candidate)
       return candidate if candidate.stripe_subscription_id == subscription_id
       return if candidate.stripe_subscription_id.present? || candidate.stripe_checkout_session_id.blank?
-      raise Unavailable, "Cannot verify a pending membership" unless SupportPayments.enabled?
+      raise Unavailable, "Cannot verify a pending membership" if SupportPayments.reconciliation_blocker
 
       session = Stripe::Checkout::Session.retrieve(candidate.stripe_checkout_session_id, { stripe_account: @account })
       return unless session.id == candidate.stripe_checkout_session_id && session.mode == "subscription"

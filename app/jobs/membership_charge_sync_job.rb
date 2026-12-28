@@ -8,7 +8,7 @@ class MembershipChargeSyncJob < ApplicationJob
     payment = MembershipPayment.find_by(id: payment_id)
     membership = payment&.membership
     return unless account_id.present? && membership&.profile&.user&.creator_account&.stripe_account_id == account_id
-    raise Memberships::Unavailable, "Cannot reconcile creator payments" if SupportPayments.launch_blocker
+    raise Memberships::Unavailable, "Cannot reconcile creator payments" if SupportPayments.reconciliation_blocker
 
     options = { stripe_account: account_id }
     intent_id = invoice_intent(payment.stripe_invoice_id, options)
