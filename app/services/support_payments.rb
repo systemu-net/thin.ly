@@ -18,11 +18,38 @@ module SupportPayments
 
   module_function
 
-  # The whole payments surface is off unless the operator has switched it on.
-  # With it off nothing is charged, nothing is offered publicly, and no
-  # request reaches Stripe.
+  # New checkouts and onboarding require an explicit opt-in.
   def enabled?
-    ENV["SUPPORT_PAYMENTS_ENABLED"] == "true"
+    ENV["SUPPORT_PAYMENTS_ENABLED"] == "true" && launch_blocker.nil?
+  end
+
+  def launch_blocker
+    return "Billing is frozen." if StripeAccounts.billing_frozen?
+
+    reconciliation_blocker
+  end
+
+  # A pause stops new business, not lookups for refunds or subscriptions
+  # already in flight. Never perform those lookups on the shared account.
+  def reconciliation_blocker
+    return "Complete STRIPE_SPLIT first." unless StripeAccounts.split?
+
+    keys = [ StripeAccounts.thinly_key, StripeAccounts.levelcode_key ]
+    mode = Rails.env.production? ? "live" : "test"
+    unless keys.uniq.size == 2 && keys.all? { |key| StripeAccounts.key_mode(key) == mode }
+      return "Use distinct thin.ly and LevelCode #{mode} keys for creator payments."
+    end
+
+    connect_secret_error
+  end
+
+  def connect_secret_error
+    return "Set STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET." if connect_webhook_secret.blank?
+    if [ StripeAccounts.thinly_webhook_secret, StripeAccounts.levelcode_webhook_secret ].include?(connect_webhook_secret)
+      return "Use a separate signing secret for connected accounts."
+    end
+
+    nil
   end
 
   # Where supporters and creators are sent back to after Stripe.

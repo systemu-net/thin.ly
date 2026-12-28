@@ -76,6 +76,20 @@ RSpec.describe StripeAccounts do
     it "boots when the two accounts are set apart" do
       expect { described_class.verify! }.not_to raise_error
     end
+
+    it "will not start a production split with a sandbox key" do
+      allow(Rails.env).to receive(:production?).and_return(true)
+      credentials(key: "sk_live_original")
+      ENV["STRIPE_SECRET_KEY"] = "sk_test_destination"
+      expect { described_class.verify! }.to raise_error(StripeAccounts::ConfigurationError, /live Stripe keys/)
+    end
+  end
+
+  it "does not interpret a mistyped operator setting as a switch to another account or a freeze" do
+    ENV["STRIPE_SPLIT"] = "disabled"
+    ENV["THINLY_BILLING_FROZEN"] = "no"
+    expect { described_class.split? }.to raise_error(StripeAccounts::ConfigurationError, /STRIPE_SPLIT/)
+    expect { described_class.billing_frozen? }.to raise_error(StripeAccounts::ConfigurationError, /THINLY_BILLING_FROZEN/)
   end
 
   it "has no per-request key when there is no key at all, so calls fall back to the global one" do

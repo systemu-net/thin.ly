@@ -26,6 +26,9 @@ module Api
           return render json: { error: "Invalid signature" }, status: :bad_request
         end
 
+        # Neither live nor sandbox deliveries may affect the other environment.
+        return head(:ok) unless event[:livemode] == Rails.env.production?
+
         handled = handle_once(event)
         handled == :failed ? head(:internal_server_error) : head(:ok)
       end

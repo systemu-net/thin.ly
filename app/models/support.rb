@@ -126,7 +126,7 @@ class Support < ApplicationRecord
   # that is already paid (or refunded) is left exactly as it is.
   #
   # Returns true when the support is paid after the call.
-  def mark_paid!(session)
+  def mark_paid!(session, refund: nil)
     return false unless session.payment_status == "paid"
     return false unless session.id.present? && session.id == stripe_checkout_session_id
     return false unless session_metadata(session, :support_id).to_s == id.to_s
@@ -149,12 +149,14 @@ class Support < ApplicationRecord
         end
         update!(attributes)
       end
+      # An early refund must be reflected before crediting or notifying.
+      apply_refund!(refund) if refund && refund.payment_intent == stripe_payment_intent_id
     end
 
     # Outside the lock, and attempted on every call: the conversion is itself
     # idempotent, so a second pass repairs a first one that was interrupted.
     record_conversion if paid?
-    notify_creator! if became_paid
+    notify_creator! if became_paid && paid?
     paid?
   end
 
@@ -174,26 +176,32 @@ class Support < ApplicationRecord
   end
 
   def mark_failed!
-    update!(status: "failed") if pending?
+    with_lock { update!(status: "failed") if pending? }
   end
 
   # `charge` is the Stripe::Charge from a signed charge.refunded webhook. A
   # full refund withdraws the support (and its conversion); a partial refund
   # leaves it paid at the amount the creator kept.
   def apply_refund!(charge)
-    return false unless paid? || refunded?
-
     total = charge.amount.to_i
     refunded_cents = charge.amount_refunded.to_i
     full = charge.refunded == true || (total.positive? && refunded_cents >= total)
 
-    if full
-      update!(status: "refunded") unless refunded?
-      support_conversions.delete_all
-    elsif charge.currency.to_s.upcase == currency && refunded_cents.positive?
-      kept = [ total - refunded_cents, 0 ].max
-      update!(amount_cents: kept)
-      support_conversions.update_all(value_cents: kept, updated_at: Time.current)
+    with_lock do
+      return true if refunded?
+      return false unless paid?
+
+      if full
+        update!(status: "refunded")
+        support_conversions.delete_all
+      elsif charge.currency.to_s.upcase == currency && refunded_cents.positive?
+        # amount_refunded is cumulative. An older snapshot cannot add money back.
+        kept = total - refunded_cents
+        if kept.positive? && kept < amount_cents
+          update!(amount_cents: kept)
+          support_conversions.update_all(value_cents: kept, updated_at: Time.current)
+        end
+      end
     end
     true
   end

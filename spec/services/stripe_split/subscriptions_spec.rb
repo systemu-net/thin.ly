@@ -56,6 +56,7 @@ RSpec.describe StripeSplit::Subscriptions do
   end
 
   before do
+    ENV["THINLY_BILLING_FROZEN"] = "true"
     ENV["STRIPE_SPLIT"] = "true"
     ENV["STRIPE_SECRET_KEY"] = "sk_test_thinly"
     ENV["STRIPE_WEBHOOK_SIGNING_SECRET"] = "whsec_thinly"
@@ -88,11 +89,19 @@ RSpec.describe StripeSplit::Subscriptions do
 
   it "rehearses before the split with thin.ly's next key, changing nothing" do
     ENV.delete("STRIPE_SPLIT")
-    ENV.delete("STRIPE_SECRET_KEY")
+    ENV.delete("THINLY_BILLING_FROZEN")
+    ENV["STRIPE_SECRET_KEY"] = "sk_test_levelcode"
     ENV["THINLY_NEXT_STRIPE_SECRET_KEY"] = "sk_test_thinly"
 
     expect(mover(apply: false).call.map(&:status)).to eq([ :planned ])
     expect(Stripe::Subscription).not_to have_received(:create)
+  end
+
+  it "requires a freeze before moving or retiring subscriptions" do
+    ENV.delete("THINLY_BILLING_FROZEN")
+    expect { mover.call }.to raise_error(StripeSplit::Error, /THINLY_BILLING_FROZEN/)
+    expect(Stripe::Subscription).not_to have_received(:create)
+    expect(Stripe::Subscription).not_to have_received(:cancel)
   end
 
   describe "moving a subscription" do
@@ -335,6 +344,20 @@ RSpec.describe StripeSplit::Subscriptions do
   end
 
   describe "running again" do
+    it "does not replace the plan or retire the original for a canceled copy" do
+      allow(Stripe::Subscription).to receive(:list).and_return(list(new_subscription(status: "canceled")))
+      expect { mover.call }.to raise_error(StripeSplit::Error, /Check replacement/)
+      expect(row.reload.subscription_id).to eq("sub_old")
+      expect(Stripe::Subscription).not_to have_received(:cancel)
+    end
+
+    it "refuses to retire an unrelated customer's subscription on a retry" do
+      row.update!(subscription_id: "sub_new")
+      on_target["sub_new"] = new_subscription(customer: "cus_other")
+      expect { mover.call }.to raise_error(StripeSplit::Error, /Check replacement/)
+      expect(Stripe::Subscription).not_to have_received(:cancel)
+    end
+
     it "finishes a move that stopped before the old subscription ended" do
       row.update!(subscription_id: "sub_new")
       on_target["sub_new"] = new_subscription

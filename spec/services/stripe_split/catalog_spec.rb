@@ -29,6 +29,7 @@ RSpec.describe StripeSplit::Catalog do
   end
 
   before do
+    ENV["STRIPE_SECRET_KEY"] = "sk_test_levelcode"
     ENV["THINLY_NEXT_STRIPE_SECRET_KEY"] = "sk_test_thinly"
     ENV["LEVELCODE_STRIPE_SECRET_KEY"] = "sk_test_levelcode"
     allow(Stripe::Account).to receive(:retrieve) do |_id, opts|

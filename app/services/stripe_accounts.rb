@@ -21,7 +21,11 @@ module StripeAccounts
   module_function
 
   def split?
-    truthy?(ENV["STRIPE_SPLIT"])
+    flag?("STRIPE_SPLIT")
+  end
+
+  def key_mode(key)
+    key.to_s[/\A(?:sk|rk)_(live|test)_\S+\z/, 1]
   end
 
   # thin.ly's key, which is also the global Stripe.api_key: thin.ly makes most
@@ -56,7 +60,7 @@ module StripeAccounts
   # The cutover's freeze: thin.ly's checkout, plan changes, cancel offers and
   # billing portal wait while subscriptions move between accounts.
   def billing_frozen?
-    truthy?(ENV["THINLY_BILLING_FROZEN"])
+    flag?("THINLY_BILLING_FROZEN")
   end
 
   # The boot check (config/initializers/stripe.rb). It compares settings and
@@ -74,9 +78,12 @@ module StripeAccounts
       raise ConfigurationError, "STRIPE_SPLIT is on, but #{missing.to_sentence} #{missing.one? ? "is" : "are"} not set."
     end
     raise ConfigurationError, "STRIPE_SPLIT is on, but thin.ly and LevelCode use the same Stripe key." if thinly_key == levelcode_key
-    return unless thinly_webhook_secret == levelcode_webhook_secret
-
-    raise ConfigurationError, "STRIPE_SPLIT is on, but thin.ly and LevelCode use the same webhook secret."
+    if thinly_webhook_secret == levelcode_webhook_secret
+      raise ConfigurationError, "STRIPE_SPLIT is on, but thin.ly and LevelCode use the same webhook secret."
+    end
+    if Rails.env.production? && [ thinly_key, levelcode_key ].any? { |key| key_mode(key) != "live" }
+      raise ConfigurationError, "The production split requires two live Stripe keys."
+    end
   end
 
   # thin.ly's customer for `user`, in thin.ly's account, made on first need.
@@ -130,7 +137,11 @@ module StripeAccounts
     Rails.application.credentials.dig(name).presence
   end
 
-  def truthy?(value)
-    ActiveModel::Type::Boolean.new.cast(value.to_s.strip.presence) == true
+  def flag?(name)
+    case ENV[name].to_s.strip.downcase
+    when "true", "1", "on" then true
+    when "", "false", "0", "off" then false
+    else raise ConfigurationError, "Set #{name} to true or false."
+    end
   end
 end
