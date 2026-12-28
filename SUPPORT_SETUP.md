@@ -23,7 +23,7 @@ the actual project owner, relationship to thin.ly and countries of operation):
 > Subject: thin.ly Connect platform and IronVane multiplayer crowdfunding review
 >
 > We run https://thin.ly, a creator profile platform with paid software
-> subscriptions. We plan to use Stripe Connect Standard accounts and direct
+> subscriptions. We plan to use Stripe Connect Accounts v2 and direct
 > charges for one-time creator support, recurring memberships and digital
 > goods, with a 0-5% platform fee depending on the creator's plan.
 >
@@ -44,9 +44,40 @@ revise the request and the implementation before launch.
 
 ## IronVane rehearsal
 
-1. In an isolated sandbox, use a test creator, not the platform or LevelCode
-   as the recipient. Follow the test steps below. Check the intended creator,
-   currency, charges and payout status in Stripe.
+### Offline Rails check
+
+```bash
+bundle exec rspec spec/requests/api/v1/ironvane_connect_spec.rb
+```
+
+This creates a temporary `@ironcave` and fan in the local **test** database.
+Rails handles profile requests and verifies locally signed Connect events.
+The Stripe SDK builds the requests, but its HTTP transport returns fixtures.
+No sandbox key, actual charge, Stripe-hosted checkout, webhook delivery or
+bank statement is involved. The profile and payments roll back after each test.
+
+The check covers a $10 contribution with a $0.50 fee, partial and full
+refunds, a $10 monthly membership with a 5% fee, renewal failure and recovery,
+cancellation, replay and out-of-order events. The public goal must count
+only the amount retained from one-time support, before fees.
+
+### Stripe sandbox checks
+
+1. Open the **thin.ly Connect platform sandbox**, not LevelCode or the
+   creator's own Dashboard. In **Connected accounts**, select the existing
+   IronVane test creator. In Workbench, retrieve that same account using
+   `GET /v2/core/accounts/{id}` with `configuration.merchant`, `requirements`,
+   `identity` and `defaults` included. Check test mode, full Dashboard, Stripe
+   fee and loss collection, currency, card and payout status. Complete outstanding
+   onboarding using test data only. Do not share single-use onboarding links.
+   Dashboard checks alone don't exercise Rails or webhook delivery.
+   For the customer-facing descriptor, the **IronVane account owner** should
+   check the connected account's own sandbox Dashboard, Business settings,
+   [statement descriptors](https://docs.stripe.com/get-started/account/statement-descriptors).
+   Check that the test business name reflects IronVane, then set the full
+   and shortened descriptors to `IRONVANE`. Verify both on the merchant and
+   check `calculated_statement_descriptor` on a new test card charge.
+   Do not change the platform descriptor or the bank payout descriptor.
 2. Set the headline to **Help build IronVane multiplayer** and goal title to
    **Network multiplayer: first playable online match**. Set a budget-backed
    target before publishing. The goal is a progress counter, not a payout
@@ -65,7 +96,7 @@ revise the request and the implementation before launch.
 
 ## How the money moves
 
-- **Stripe Connect, Standard accounts, direct charges.** Each creator connects
+- **Stripe Connect Accounts v2, direct charges.** Each creator connects
   their own Stripe account. A supporter's payment is a Checkout Session created
   *on the creator's account*: the creator is the merchant, owns the balance, the
   payouts, the refunds and the disputes, and pays Stripe's processing fee.
@@ -88,6 +119,24 @@ revise the request and the implementation before launch.
   creator's account, or when the Connect webhook delivers it. Both go through
   `Support#mark_paid!`, which is idempotent; arriving twice counts once.
 
+## Creator onboarding
+
+Only the creator account and hosted link requests use the dedicated
+[Accounts v2 client](app/services/support_payments/connect_accounts.rb).
+The platform creates a merchant with a full Stripe Dashboard. Stripe collects
+requirements and processing fees and covers negative balances. The creator
+chooses their country during [hosted onboarding](https://docs.stripe.com/connect/hosted-onboarding?accounts-namespace=v2).
+Reopening onboarding creates a new link, not a new merchant. Existing
+`acct_` IDs on this platform work with v2; they do not move between platforms.
+There is no fallback to creating a v1 account or using LevelCode's credentials.
+
+The return URL is not proof of readiness. A server refresh checks the applied
+merchant, active card payments and outstanding requirements. The existing
+`details_submitted` field represents no current or overdue onboarding information
+needed; `payouts_enabled` is tracked separately. No identity documents are stored.
+Plan customers, Checkout, memberships, the LevelCode API version and webhook
+secrets are not migrated by this integration.
+
 ## Before you switch it on
 
 In production complete [the billing migration](DEPLOY_CHECKLIST.md#j1-thinlys-account-stripe-dashboard)
@@ -96,11 +145,14 @@ cutover. Match both account IDs, verify signed event delivery and confirm
 the switch is appropriate **for all creators**, not only the game.
 
 1. **Enable Connect** on the platform Stripe account (Dashboard → Connect → Get
-   started) and choose **Standard** accounts. Fill in the platform profile and
-   branding — Stripe will not create connected accounts until that is done.
+   started). Choose direct charges, full Dashboard, Stripe-hosted onboarding,
+   and Stripe fee and loss collection. Complete the platform profile and
+   branding. You do not need to enable v1 account creation.
 2. **Check the Connect webhook endpoint** created in J3. Don't duplicate it.
    - URL: `https://thin.ly/api/v1/webhooks/connect`
-   - Listen to: **Events on Connected accounts** (not "your account")
+   - Listen to: **Events on Connected accounts**, **snapshot** format.
+     [v2 merchants also emit v1 account.updated snapshots](https://docs.stripe.com/connect/accounts-v2/migrate-integration#webhook-events).
+     Don't route v2 thin events to this endpoint.
    - Events: the complete `StripeSplit::CONNECT_EVENTS` list in
      [stripe_split.rb](app/services/stripe_split.rb), including memberships
      and refunds. Test events sent to a production Connect URL are ignored.
@@ -127,16 +179,28 @@ the switch is appropriate **for all creators**, not only the game.
 
 ## Try it end to end in Stripe TEST mode
 
-Use test keys throughout (`STRIPE_SECRET_KEY=sk_test_…`) — no real money moves.
+For a Rails rehearsal use an isolated test database and the
+[local split settings](DEPLOY_CHECKLIST.md#trying-the-stripe-split-locally)
+with `STRIPE_SPLIT=true`, distinct test keys and signing secrets. Set
+`STRIPE_SECRET_KEY` to the thin.ly platform sandbox key, not the creator's.
+Keep credentials outside Git. A creator made directly in Stripe is not
+automatically associated with a Rails user: verify the test user's stored
+`creator_account.stripe_account_id` matches before resuming. Never attach
+accounts by matching emails or accepting a browser-supplied ID.
 
-1. Forward Connect events to your machine:
+1. Use the Stripe CLI signed in to the **thin.ly platform sandbox** only.
+   [Forward connected-account snapshots](https://docs.stripe.com/connect/webhooks?accounts-namespace=v2)
+   to your machine:
 
    ```bash
-   stripe listen --forward-connect-to localhost:3000/api/v1/webhooks/connect
+   stripe listen --all-snapshot --forward-connect-to localhost:3000/api/v1/webhooks/connect
    ```
 
    Put the `whsec_…` it prints in `STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET`, set
-   `SUPPORT_PAYMENTS_ENABLED=true`, restart Rails.
+   `SUPPORT_PAYMENTS_ENABLED=true`, restart Rails and Sidekiq with the same
+   isolated database and settings. Local checkout requires distinct test
+   keys, a separate Connect secret, and the split enabled and unfrozen.
+   Check the account IDs with `bin/rails thinly:stripe:check` before checkout.
 2. Sign in as a creator and open **Earnings** (`/earnings`). **Connect Stripe**
    calls `POST /api/v1/support/connect` and sends you to Stripe's onboarding; in
    test mode you can use Stripe's test data to complete it. You come back to
@@ -145,7 +209,7 @@ Use test keys throughout (`STRIPE_SECRET_KEY=sk_test_…`) — no real money mov
    Support spot press **Show it on my page** (or **Edit card**, then "Show the
    Support card on my page"). It sends `PATCH /api/v1/support` with
    `{ "page": { "enabled": true } }`, which is refused until Stripe reports
-   `charges_enabled` and `details_submitted`.
+   a ready account as described above.
 4. Open `/@yourhandle` **signed out** (or in a private window: the page's owner
    can't pay on their own card), choose an amount and pay with the test card
    `4242 4242 4242 4242`. You return to `/@yourhandle?support=success&session_id=…`
@@ -155,7 +219,14 @@ Use test keys throughout (`STRIPE_SECRET_KEY=sk_test_…`) — no real money mov
    The support appears under that link in **Earnings → Sources**, and as a
    conversion with a value in the link's campaign report.
 6. Refund the payment from the connected account's Stripe dashboard: the support
-   becomes `refunded` and drops out of the totals.
+   becomes `refunded` and drops out of the totals. Verify the application fee
+   refund separately in the platform sandbox, not just the goal balance.
+7. With memberships enabled, join `/@ironcave` as a different test fan for
+   $10/month. Verify the first payment, a renewal, and a refunded invoice
+   in the creator's Members totals. For invoices without a fee field, the
+   default queue reconciles the single card charge and any early refunds.
+   Check that the one-time goal is unchanged. Cancel the test subscription
+   and check that member access ends when Stripe reports cancellation.
 
 ## API at a glance
 

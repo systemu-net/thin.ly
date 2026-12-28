@@ -27,8 +27,10 @@ module SupportPayments
         support_for_session&.mark_failed!
       when "charge.refunded"
         refund_shop_order
-        support_for_charge&.apply_refund!(@object)
+        refund_support
       when "account.updated"
+        return unless @object.id.present? && @object.id == StripeFields.value(@event, :account)
+
         CreatorAccount.find_by(stripe_account_id: @object.id)&.sync_from!(@object)
       end
     end
@@ -42,7 +44,7 @@ module SupportPayments
     end
 
     def refund_shop_order
-      intent = @object.payment_intent
+      intent = StripeFields.value(@object, :payment_intent)
       return if intent.blank?
 
       scope = ShopOrder.where(stripe_account_id: StripeFields.value(@event, :account))
@@ -80,12 +82,31 @@ module SupportPayments
       support if support && from_creators_account?(support)
     end
 
-    def support_for_charge
-      intent = @object.payment_intent
-      return nil if intent.blank?
+    def refund_support
+      intent = StripeFields.value(@object, :payment_intent)
+      return if intent.blank?
 
       support = Support.find_by(stripe_payment_intent_id: intent)
-      support if support && from_creators_account?(support)
+      if support
+        support.apply_refund!(@object) if from_creators_account?(support)
+        return
+      end
+
+      # Refunds can beat checkout.session.completed. Charge metadata is only
+      # a lookup hint; verify the intent on our own stored Checkout Session.
+      return unless StripeFields.value(@object, :metadata, :kind) == "support"
+
+      candidate = Support.find_by(id: StripeFields.value(@object, :metadata, :support_id))
+      return unless candidate && from_creators_account?(candidate)
+      return candidate.apply_refund!(@object) if candidate.stripe_payment_intent_id == intent
+      return if candidate.stripe_payment_intent_id.present? || candidate.stripe_checkout_session_id.blank?
+      raise Unavailable, "Cannot verify a pending refund" unless SupportPayments.enabled?
+
+      session = Stripe::Checkout::Session.retrieve(candidate.stripe_checkout_session_id, { stripe_account: @event.account })
+      return unless session.payment_intent == intent
+
+      candidate.mark_paid!(session, refund: @object)
+      raise Unavailable, "Payment is still pending" unless candidate.paid? || candidate.refunded?
     end
 
     def from_creators_account?(support)

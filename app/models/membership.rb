@@ -102,15 +102,23 @@ class Membership < ApplicationRecord
   def apply_subscription!(subscription)
     became_current = false
     with_lock do
+      # A canceled subscription ID cannot be reused. A later delivery of
+      # an earlier snapshot must not reopen it or undo a paid checkout.
+      return self if ended_at?
+
       was = status
+      stripe_status = StripeFields.value(subscription, :status)
+      return self if current? && stripe_status == "incomplete"
+
       self.stripe_subscription_id ||= subscription.id
       self.stripe_customer_id ||= StripeFields.value(subscription, :customer)
-      self.status = self.class.status_from(StripeFields.value(subscription, :status))
+      self.status = self.class.status_from(stripe_status)
       self.cancel_at_period_end = StripeFields.value(subscription, :cancel_at_period_end) == true
       period_end = StripeFields.period_end(subscription)
       self.current_period_end = Time.zone.at(period_end) if period_end
       self.started_at ||= Time.current if current?
-      self.ended_at = status == "canceled" ? (ended_at || Time.current) : nil
+      # Paused and unpaid subscriptions also lose access, but can recover.
+      self.ended_at = Time.current if %w[canceled incomplete_expired].include?(stripe_status)
       became_current = !CURRENT.include?(was) && current? && was == "incomplete"
       save!
     end

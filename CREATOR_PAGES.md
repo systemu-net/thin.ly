@@ -161,7 +161,7 @@ follower, signed-in, anonymous and blocked, against every action.
 ## 5. What thin.ly already has
 
 - **Profiles:** `profiles` has handle, bio, accent, verified, socials, the privacy flags (`is_public`, `show_followers`, `allow_follow`, `allow_messages`) and follower counts. `PublicProfile.tsx` shows links with sparklines.
-- **Support:** `support_pages` and `supports` hold one-time support on **Stripe Connect Standard with direct charges**. The fee falls with the plan: **Free 5% · Creator 3% · Influencer 2% · Business 0%**. There's the YouTube-style supporters wall with replies, and attribution: click id → link → campaign → channel on every support. `SUPPORT_SETUP.md` lists what's missing: memberships, shop, posts and gallery, supporter emails, and the guard that stops a member's subscription being read as a thin.ly plan.
+- **Support:** `support_pages` and `supports` hold one-time support on **Stripe Connect Accounts v2 with direct charges**. The fee falls with the plan: **Free 5% · Creator 3% · Influencer 2% · Business 0%**. There's the YouTube-style supporters wall with replies, and attribution: click id → link → campaign → channel on every support. See [creator onboarding](SUPPORT_SETUP.md#creator-onboarding) for account and webhook setup.
 - **Uploads:** `S3Uploads` makes presigned direct-to-S3 uploads (JPEG, PNG, GIF, WebP) and reads objects back for Claude vision, which alt text will use. CarrierWave/fog also writes to S3.
 - **Infrastructure:** Sidekiq, sidekiq-cron, ActionCable on Redis, CloudFront in front of the app.
 - **Links and campaigns:** short links, QR codes, click analytics with country and device, campaigns with spend and results, and custom domains (the CloudFront setup is being finished in its own session).
@@ -1291,7 +1291,7 @@ HLS and managed transcoding below remain future options.
 
 ## 10. Money
 
-- **Same model as Support today:** Stripe Connect Standard with direct charges. The creator is the merchant and owns payouts, refunds and disputes. thin.ly never holds a creator's money, and earns only the application fee.
+- **Same model as Support today:** Stripe Connect Accounts v2 with direct charges. The creator is the merchant and owns payouts, refunds and disputes. thin.ly never holds a creator's money, and earns only the application fee.
 - **The fee ladder applies to everything** (tips, memberships, paid posts, shop): Free 5% · Creator 3% · Influencer 2% · Business 0%. It's fixed on each payment row when the payment is made, as Support does today.
 - **Which plan is cheapest for a creator,** by monthly income through thin.ly:
 

@@ -316,12 +316,13 @@ It should show 8400, 28800 and 98400.
 > their members' subscriptions belong to the account they were made on and
 > can't follow thin.ly, so do this step on thin.ly's new account, after J.
 
-1. **Turn on Connect.** Choose **Standard** accounts, then fill in the platform
-   profile and branding. Stripe won't create connected accounts until you do.
+1. **Turn on Connect.** Use [Accounts v2](SUPPORT_SETUP.md#creator-onboarding),
+   direct charges, full Stripe Dashboard, Stripe-hosted onboarding and Stripe
+   fee and loss collection. Complete the platform profile and branding.
 2. **Verify the J3 webhook** at `https://thin.ly/api/v1/webhooks/connect`. Do
    not create a duplicate. Set
-   it to listen to **events on connected accounts** (not your own account), with
-   these 13 events:
+   it to listen to **events on connected accounts** (not your own account).
+   Keep **snapshot** delivery, not v2 thin events, for these 13 events:
    - `checkout.session.completed`
    - `checkout.session.async_payment_succeeded`
    - `checkout.session.async_payment_failed`
@@ -866,8 +867,8 @@ balance/subscription moves. It does **not** stop automatic Stripe renewals.
    next to Mailgun's.
 5. **Revenue recovery:** Smart Retries on, and "cancel the subscription" after
    the last retry.
-6. **Connect:** turn it on with Standard accounts, then set the platform name,
-   icon and color to thin.ly's. Its webhook comes in J3.
+6. **Connect:** choose the Accounts v2 merchant settings in C5, then set the
+   platform name, icon and color to thin.ly's. Its webhook comes in J3.
 
 ### J2. LevelCode's mail (Mailgun and DNS)
 
@@ -1192,7 +1193,7 @@ development:
 LevelCode's sign-in callback is then
 `https://thinly.ngrok.app/ai/auth/callback`.
 
-**Trying the Stripe split locally:**
+### Trying the Stripe split locally
 - `STRIPE_SPLIT=true`.
 - `STRIPE_SECRET_KEY`: thin.ly's new account's test key.
 - `LEVELCODE_STRIPE_SECRET_KEY`: today's account's test key.

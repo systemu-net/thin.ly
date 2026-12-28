@@ -1,13 +1,11 @@
 module Memberships
   # Stripe events about memberships on creators' connected accounts
   # (CREATOR_PAGES.md §10, phase 3), from the Connect webhook — already
-  # signature-checked and de-duplicated there. Every handler also works if the
-  # same event arrives twice, or out of order.
+  # signature-checked and de-duplicated there.
   #
   # A membership is found only by ids thin.ly stored (checkout session,
-  # subscription, invoice, payment intent) or the membership id thin.ly put in
-  # the metadata, and only when the event came from that creator's own
-  # account.
+  # subscription, invoice, payment intent) on the creator's own account.
+  # A membership id in metadata is a hint, not proof of payment.
   class EventHandler
     HANDLED = %w[
       checkout.session.completed checkout.session.async_payment_succeeded checkout.session.expired
@@ -32,13 +30,11 @@ module Memberships
       when "checkout.session.expired"
         membership_for_session&.then { |m| m.update!(status: "canceled") if m.status == "incomplete" }
       when "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"
-        membership_for_subscription(@object)&.apply_subscription!(@object)
+        membership_for_subscription_id(@object.id, StripeFields.metadata(@object))&.apply_subscription!(@object)
       when "invoice.paid", "invoice.payment_succeeded"
         invoice_paid
       when "invoice.payment_failed"
-        membership_for_subscription_id(StripeFields.invoice_subscription(@object))&.then do |m|
-          m.update!(status: "past_due") if m.status == "active"
-        end
+        invoice_failed
       when "invoice_payment.paid"
         remember_payment_intent
       when "charge.refunded"
@@ -59,14 +55,37 @@ module Memberships
     end
 
     def invoice_paid
+      details = StripeFields.value(@object, :parent, :subscription_details) || StripeFields.value(@object, :subscription_details)
+      membership = membership_for_subscription_id(StripeFields.invoice_subscription(@object), StripeFields.metadata(details))
+      return unless membership
+
+      membership.with_lock do
+        # invoice.paid and invoice.payment_succeeded can describe the same
+        # invoice. A replay must not undo a newer failure or a reconciled fee.
+        return if membership.payments.exists?(stripe_invoice_id: @object.id)
+
+        membership.record_payment!(@object)
+        membership.activate!
+        membership.update!(status: "active") if membership.status == "past_due"
+        payment = membership.payments.find_by!(stripe_invoice_id: @object.id)
+        intent = StripeFields.invoice_payment_intent(@object)
+        payment.update!(stripe_payment_intent_id: intent) if intent && !payment.stripe_payment_intent_id
+        if payment.amount_cents.positive? && StripeFields.value(@object, :application_fee_amount).nil?
+          MembershipChargeSyncJob.perform_later(payment.id, @account)
+        end
+      end
+    end
+
+    def invoice_failed
       membership = membership_for_subscription_id(StripeFields.invoice_subscription(@object))
       return unless membership
 
-      membership.record_payment!(@object)
-      membership.activate!
-      membership.update!(status: "active") if membership.status == "past_due"
-      intent = StripeFields.invoice_payment_intent(@object)
-      MembershipPayment.where(stripe_invoice_id: @object.id, stripe_payment_intent_id: nil).update_all(stripe_payment_intent_id: intent) if intent
+      membership.with_lock do
+        return unless membership.status == "active"
+        return if membership.payments.exists?(stripe_invoice_id: @object.id)
+
+        membership.update!(status: "past_due")
+      end
     end
 
     # Newer API versions name an invoice's payment intent only on its
@@ -74,13 +93,19 @@ module Memberships
     def remember_payment_intent
       invoice_id = StripeFields.value(@object, :invoice)
       intent = StripeFields.value(@object, :payment, :payment_intent)
-      return if invoice_id.blank? || intent.blank?
+      return if invoice_id.blank? || intent.blank? || @account.blank?
+
+      existing = MembershipPayment.find_by(stripe_invoice_id: invoice_id)
+      return if existing&.stripe_payment_intent_id.present?
+      return if existing&.membership && !from_creators_account?(existing.membership)
+      return unless CreatorAccount.exists?(stripe_account_id: @account)
 
       now = Time.current
       MembershipPayment.upsert_all(
         [ { stripe_invoice_id: invoice_id, stripe_payment_intent_id: intent, created_at: now, updated_at: now } ],
         unique_by: :stripe_invoice_id,
-        on_duplicate: Arel.sql("stripe_payment_intent_id = EXCLUDED.stripe_payment_intent_id, updated_at = EXCLUDED.updated_at")
+        on_duplicate: Arel.sql("stripe_payment_intent_id = EXCLUDED.stripe_payment_intent_id, " \
+                               "updated_at = EXCLUDED.updated_at WHERE membership_payments.stripe_payment_intent_id IS NULL")
       )
     end
 
@@ -91,8 +116,14 @@ module Memberships
       payment = MembershipPayment.includes(:membership).find_by(stripe_payment_intent_id: intent)
       return unless payment&.membership && from_creators_account?(payment.membership)
 
-      payment.update!(refunded_cents: StripeFields.value(@object, :amount_refunded).to_i)
-      payment.membership.recount!
+      membership = payment.membership
+      membership.with_lock do
+        refunded = StripeFields.value(@object, :amount_refunded).to_i
+        return unless refunded > payment.reload.refunded_cents
+
+        payment.update!(refunded_cents: refunded)
+        membership.recount!
+      end
     end
 
     def membership_for_session
@@ -103,22 +134,32 @@ module Memberships
       membership if membership && from_creators_account?(membership)
     end
 
-    def membership_for_subscription(subscription)
-      membership = Membership.find_by(stripe_subscription_id: subscription.id)
-      if membership.nil?
-        metadata = StripeFields.metadata(subscription)
-        return nil unless StripeFields.value(metadata, :kind) == "membership"
-
-        membership = Membership.find_by(id: StripeFields.value(metadata, :membership_id), stripe_subscription_id: [ nil, subscription.id ])
-      end
-      membership if membership && from_creators_account?(membership)
-    end
-
-    def membership_for_subscription_id(subscription_id)
+    def membership_for_subscription_id(subscription_id, metadata = nil)
       return nil if subscription_id.blank?
 
       membership = Membership.find_by(stripe_subscription_id: subscription_id)
-      membership if membership && from_creators_account?(membership)
+      return from_creators_account?(membership) ? membership : nil if membership
+      return unless StripeFields.value(metadata, :kind) == "membership"
+
+      # The first invoice or subscription can arrive before Checkout. Only
+      # our stored session can prove which subscription the member bought.
+      candidate = Membership.find_by(id: StripeFields.value(metadata, :membership_id))
+      return unless candidate && from_creators_account?(candidate)
+      return candidate if candidate.stripe_subscription_id == subscription_id
+      return if candidate.stripe_subscription_id.present? || candidate.stripe_checkout_session_id.blank?
+      raise Unavailable, "Cannot verify a pending membership" unless SupportPayments.enabled?
+
+      session = Stripe::Checkout::Session.retrieve(candidate.stripe_checkout_session_id, { stripe_account: @account })
+      return unless session.id == candidate.stripe_checkout_session_id && session.mode == "subscription"
+      raise Unavailable, "Subscription is still pending" if session.subscription.blank?
+      return unless session.subscription == subscription_id
+
+      candidate.with_lock do
+        return if candidate.stripe_subscription_id.present? && candidate.stripe_subscription_id != subscription_id
+
+        candidate.update!(stripe_subscription_id: subscription_id, stripe_customer_id: session.customer)
+      end
+      candidate
     end
 
     def from_creators_account?(membership)

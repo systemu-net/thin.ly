@@ -17,7 +17,7 @@ RSpec.describe "thin.ly Support API", type: :request do
     end
 
     it "does not reach Stripe to connect an account" do
-      expect(Stripe::Account).not_to receive(:create)
+      expect(Stripe::StripeClient).not_to receive(:new)
 
       post "/api/v1/support/connect", headers: headers
 
@@ -62,7 +62,7 @@ RSpec.describe "thin.ly Support API", type: :request do
 
     it "does not onboard or charge on the shared account even if the switch is on" do
       ENV.delete("STRIPE_SPLIT")
-      expect(Stripe::Account).not_to receive(:create)
+      expect(Stripe::StripeClient).not_to receive(:new)
       post "/api/v1/support/connect", headers: headers
       expect(response).to have_http_status(:service_unavailable)
 
@@ -117,75 +117,203 @@ RSpec.describe "thin.ly Support API", type: :request do
     end
 
     describe "connecting Stripe" do
-      let(:stripe_account) { Stripe::Account.construct_from(id: "acct_new_123") }
-      let(:account_link) { Stripe::AccountLink.construct_from(url: "https://connect.stripe.com/setup/s/abc") }
-
-      before do
-        allow(Stripe::Account).to receive(:create).and_return(stripe_account)
-        allow(Stripe::AccountLink).to receive(:create).and_return(account_link)
+      let(:account_id) { "acct_ironvane" }
+      let(:requests) { [] }
+      let(:stripe_account) do
+        {
+          id: account_id, object: "v2.core.account", livemode: false, applied_configurations: [ "merchant" ],
+          configuration: { merchant: { applied: true, capabilities: {
+            card_payments: { status: "active" }, stripe_balance: { payouts: { status: "active" } }
+          } } },
+          requirements: { entries: [] }, defaults: { currency: "usd" }, identity: { country: "US" }
+        }
+      end
+      let(:account_link) do
+        { object: "v2.core.account_link", account: account_id, livemode: false, url: "https://connect.stripe.com/setup/s/abc" }
       end
 
-      it "creates a Standard account for the creator and hands back the onboarding link" do
+      before do
+        ENV["STRIPE_SECRET_KEY"] = "sk_test_thinly"
+        ENV["LEVELCODE_STRIPE_SECRET_KEY"] = "sk_test_levelcode"
+        ENV["STRIPE_SPLIT"] = "true"
+        # Exercise the installed SDK's JSON encoder, query and auth headers;
+        # replace only the network transport.
+        transport = instance_double(Stripe::ConnectionManager)
+        allow(Stripe::APIRequestor).to receive(:default_connection_manager).and_return(transport)
+        allow(transport).to receive(:execute_request) do |method, url, body:, headers:, query:|
+          path = URI(url).path
+          requests << { method: method, path: path, headers: headers, params: body && JSON.parse(body, symbolize_names: true), query: query }
+          payload = case [ method, path ]
+          when [ :post, "/v2/core/accounts" ], [ :get, "/v2/core/accounts/#{account_id}" ] then stripe_account
+          when [ :post, "/v2/core/account_links" ] then account_link
+          else raise "Unexpected Stripe request: #{method} #{path}"
+          end
+          response = Net::HTTPOK.new("1.1", "200", "OK")
+          allow(response).to receive(:body).and_return(payload.to_json)
+          response
+        end
+      end
+
+      it "creates a full-Dashboard v2 merchant on thin.ly without changing shared billing settings" do
+        defaults = [ Stripe.api_key, Stripe.api_version, StripeAccounts.levelcode_opts ]
         post "/api/v1/support/connect", headers: headers
 
         expect(response).to have_http_status(:ok)
         expect(json).to eq("url" => "https://connect.stripe.com/setup/s/abc")
-        expect(Stripe::Account).to have_received(:create).with(
-          { type: "standard", email: user.email, metadata: { user_id: user.id.to_s } },
-          hash_including(:idempotency_key)
+        expect(requests.first[:params]).to eq(
+          contact_email: user.email, metadata: { user_id: user.id.to_s }, dashboard: "full",
+          defaults: { responsibilities: { fees_collector: "stripe", losses_collector: "stripe" } },
+          configuration: { merchant: {} }
         )
-        expect(user.reload.creator_account).to have_attributes(stripe_account_id: "acct_new_123", ready?: false)
+        expect(requests.first[:headers]["Idempotency-Key"]).to eq("thinly-support-account-v2-#{user.id}")
+        requests.each do |request|
+          expect(request[:headers]).to include("Stripe-Version" => "2026-12-16.endive", "Content-Type" => "application/json",
+                                              "Authorization" => "Bearer sk_test_thinly")
+          expect(request[:headers]).not_to have_key("Stripe-Account")
+        end
+        expect([ Stripe.api_key, Stripe.api_version, StripeAccounts.levelcode_opts ]).to eq(defaults)
+        expect(user.reload.creator_account).to have_attributes(stripe_account_id: account_id, ready?: false)
       end
 
-      it "sends the creator back to their earnings page, never to a path that reads as a short link" do
-        post "/api/v1/support/connect", headers: headers
+      it "reuses a previously connected account and only sends the owner back to earnings" do
+        CreatorAccount.create!(user: user, stripe_account_id: account_id)
+        post "/api/v1/support/connect", params: { account: "acct_other", return_url: "https://example.org" }, headers: headers
 
-        expect(Stripe::AccountLink).to have_received(:create).with(
-          account: "acct_new_123",
-          refresh_url: "#{SupportPayments.app_host}/earnings?connect=refresh",
-          return_url: "#{SupportPayments.app_host}/earnings?connect=done",
-          type: "account_onboarding"
+        expect(requests.sole[:params]).to eq(
+          account: account_id, use_case: { type: "account_onboarding", account_onboarding: {
+            refresh_url: "#{SupportPayments.app_host}/earnings?connect=refresh",
+            return_url: "#{SupportPayments.app_host}/earnings?connect=done"
+          } }
         )
       end
 
       it "creates the Stripe account once, however often onboarding is reopened" do
         3.times { post "/api/v1/support/connect", headers: headers }
 
-        expect(Stripe::Account).to have_received(:create).once
-        expect(Stripe::AccountLink).to have_received(:create).exactly(3).times
+        expect(requests.map { |r| r[:path] }).to eq([ "/v2/core/accounts" ] + [ "/v2/core/account_links" ] * 3)
+        expect(requests.last(3).map { |r| r[:headers].fetch("Idempotency-Key") }.uniq.size).to eq(3)
         expect(CreatorAccount.count).to eq(1)
       end
 
-      it "says so when Stripe cannot be reached" do
-        allow(Stripe::AccountLink).to receive(:create).and_raise(Stripe::APIConnectionError.new("down"))
+      it "never falls back to the shared credentials or uses a live key in a sandbox" do
+        allow(StripeAccounts).to receive(:credential).with(:stripe_secret_key).and_return("sk_test_shared")
+        [ nil, "sk_live_thinly", "sk_test_levelcode" ].each do |key|
+          ENV["STRIPE_SECRET_KEY"] = key
+          post "/api/v1/support/connect", headers: headers
+          expect(response).to have_http_status(:service_unavailable)
+        end
+        ENV.delete("STRIPE_SPLIT")
+        ENV["STRIPE_SECRET_KEY"] = "sk_test_shared"
+        post "/api/v1/support/connect", headers: headers
+        expect(response).to have_http_status(:service_unavailable)
+        expect(requests).to be_empty
+      end
 
+      it "rejects a response in the wrong mode without persisting an account" do
+        stripe_account[:livemode] = true
         post "/api/v1/support/connect", headers: headers
 
         expect(response).to have_http_status(:service_unavailable)
-        expect(json["error"]).to include("could not reach Stripe")
+        expect(user.reload.creator_account).to be_nil
+      end
+
+      it "rejects a link for a different account and reuses the original merchant on retry" do
+        account_link[:account] = "acct_other"
+        post "/api/v1/support/connect", headers: headers
+        expect(response).to have_http_status(:service_unavailable)
+        expect(json).not_to have_key("url")
+        account_link[:account] = account_id
+        post "/api/v1/support/connect", headers: headers
+        expect(response).to have_http_status(:ok)
+        expect(requests.count { |request| request[:path] == "/v2/core/accounts" }).to eq(1)
       end
 
       describe "refreshing the account" do
-        before { CreatorAccount.create!(user: user, stripe_account_id: "acct_new_123") }
+        before { CreatorAccount.create!(user: user, stripe_account_id: account_id) }
 
-        it "re-reads the flags from Stripe" do
-          allow(Stripe::Account).to receive(:retrieve).with("acct_new_123").and_return(
-            Stripe::Account.construct_from(id: "acct_new_123", charges_enabled: true, payouts_enabled: true,
-                                           details_submitted: true, country: "US", default_currency: "usd")
-          )
-
+        it "requests the merchant, requirements, currency and country from v2" do
           post "/api/v1/support/connect/refresh", headers: headers
 
+          expect(requests.sole[:headers]["Authorization"]).to eq("Bearer sk_test_thinly")
+          expect(URI.decode_www_form(requests.sole[:query]).to_h).to eq(
+            "include[0]" => "configuration.merchant", "include[1]" => "requirements", "include[2]" => "defaults", "include[3]" => "identity"
+          )
           expect(json).to eq("connected" => true, "charges_enabled" => true, "payouts_enabled" => true,
                              "details_submitted" => true, "country" => "US", "ready" => true)
         end
 
+        it "does not trust a browser return or overdue IronVane sandbox account for checkout" do
+          profile.create_support_page!(enabled: true)
+          stripe_account[:configuration][:merchant][:capabilities] = {}
+          stripe_account[:requirements] = { summary: { minimum_deadline: { status: "past_due" } } }
+          post "/api/v1/support/connect/refresh", params: { ready: true }, headers: headers
+          expect(json).to include("ready" => false, "charges_enabled" => false, "details_submitted" => false, "payouts_enabled" => false)
+
+          expect(Stripe::Checkout::Session).not_to receive(:create)
+          post "/api/v1/profiles/alexrivera/support", params: { quantity: 2 }, as: :json
+          expect(response).not_to be_successful
+          expect(Support.count).to eq(0)
+        end
+
+        it "keeps a restricted merchant disabled even with no outstanding requirements" do
+          stripe_account[:configuration][:merchant][:capabilities][:card_payments][:status] = "restricted"
+          post "/api/v1/support/connect/refresh", headers: headers
+          expect(json).to include("charges_enabled" => false, "payouts_enabled" => true, "ready" => false)
+        end
+
+        it "blocks a closed merchant and never infers readiness from missing or due requirements" do
+          [ nil, { summary: { minimum_deadline: { status: "currently_due" } } },
+            { entries: [ { minimum_deadline: { status: "past_due" } } ] } ].each do |requirements|
+            stripe_account[:requirements] = requirements
+            post "/api/v1/support/connect/refresh", headers: headers
+            expect(json).to include("charges_enabled" => true, "details_submitted" => false, "ready" => false)
+          end
+          stripe_account.merge!(closed: true, requirements: { entries: [] })
+          post "/api/v1/support/connect/refresh", headers: headers
+          expect(json).to include("charges_enabled" => false, "payouts_enabled" => false, "ready" => false)
+        end
+
+        it "routes IronVane support to the refreshed creator and reverses the goal credit on refund" do
+          stub_checkout_session_create
+          ENV["STRIPE_CONNECT_WEBHOOK_SIGNING_SECRET"] = SupportPaymentsHelpers::CONNECT_SECRET
+          profile.update!(handle: "ironcave")
+          stripe_account[:requirements] = { summary: { minimum_deadline: { status: "eventually_due" } } }
+          post "/api/v1/support/connect/refresh", headers: headers
+          expect(json["ready"]).to be(true)
+
+          page = profile.create_support_page!(enabled: true, goal_title: "IronVane network multiplayer", goal_amount_cents: 50_000)
+          post "/api/v1/profiles/ironcave/support", params: { quantity: 2 }, as: :json
+          expect(response).to have_http_status(:created)
+          expect(last_checkout[:options][:stripe_account]).to eq(account_id)
+          expect(last_checkout[:params][:payment_intent_data][:application_fee_amount]).to eq(50)
+          support = page.supports.sole
+          expect(page.goal_raised_cents).to eq(0)
+          2.times { post_connect_event("checkout.session.completed", session_payload(support), account: account_id, id: "evt_ironvane") }
+          expect(page.goal_raised_cents).to eq(1_000)
+
+          refund = { id: "ch_ironvane", amount: 1_000, amount_refunded: 1_000, refunded: true, payment_intent: support.reload.stripe_payment_intent_id }
+          post_connect_event("charge.refunded", refund, account: account_id)
+          expect(page.goal_raised_cents).to eq(0)
+          expect(support.reload).to be_refunded
+        end
+
+        it "rejects a mismatched merchant and handles Stripe errors without exposing details" do
+          stripe_account[:id] = "acct_other"
+          post "/api/v1/support/connect/refresh", headers: headers
+          expect(response).to have_http_status(:service_unavailable)
+          expect(user.reload.creator_account).not_to be_ready
+
+          allow(Stripe::StripeClient).to receive(:new).and_raise(Stripe::APIConnectionError.new("private detail"))
+          post "/api/v1/support/connect/refresh", headers: headers
+          expect(response).to have_http_status(:service_unavailable)
+          expect(json["error"]).to include("could not reach Stripe")
+          expect(response.body).not_to include("private detail")
+        end
+
         it "prices an untouched page in the account's own currency" do
           profile.create_support_page!
-          allow(Stripe::Account).to receive(:retrieve).and_return(
-            Stripe::Account.construct_from(id: "acct_new_123", charges_enabled: true, payouts_enabled: true,
-                                           details_submitted: true, country: "DE", default_currency: "eur")
-          )
+          stripe_account[:defaults][:currency] = "eur"
+          stripe_account[:identity][:country] = "DE"
 
           post "/api/v1/support/connect/refresh", headers: headers
 
@@ -953,6 +1081,18 @@ RSpec.describe "thin.ly Support API", type: :request do
       expect(user.creator_account.reload).to have_attributes(charges_enabled: false, ready?: false)
       get "/api/v1/profiles/alexrivera"
       expect(json["support"]).to be_nil
+    end
+
+    it "only applies signed merchant status for the matching connected account" do
+      page
+      event = { id: account_id, object: "account", charges_enabled: true, details_submitted: true, payouts_enabled: true,
+                capabilities: { card_payments: "inactive" }, requirements: { currently_due: [ "business_profile.url" ] } }
+      post_connect_event("account.updated", event, account: "acct_other")
+      expect(user.creator_account.reload).to be_ready
+      post_connect_event("account.updated", event, account: account_id)
+      expect(user.creator_account.reload).to have_attributes(charges_enabled: false, details_submitted: false, ready?: false)
+      post_connect_event("account.updated", event.merge(capabilities: { card_payments: "active" }, requirements: {}), account: account_id)
+      expect(user.creator_account.reload).to be_ready
     end
 
     it "rejects a payload that Stripe did not sign" do

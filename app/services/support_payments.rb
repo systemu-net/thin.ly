@@ -22,7 +22,7 @@ module SupportPayments
   # With it off nothing is charged, nothing is offered publicly, and no
   # request reaches Stripe.
   def enabled?
-    ENV["SUPPORT_PAYMENTS_ENABLED"] == "true" && (!Rails.env.production? || launch_blocker.nil?)
+    ENV["SUPPORT_PAYMENTS_ENABLED"] == "true" && launch_blocker.nil?
   end
 
   # Never onboard creators on LevelCode's account. The boot check already
@@ -30,6 +30,12 @@ module SupportPayments
   def launch_blocker
     return "Complete STRIPE_SPLIT first." unless StripeAccounts.split?
     return "Billing is frozen." if StripeAccounts.billing_frozen?
+    unless Rails.env.production?
+      keys = [ StripeAccounts.thinly_key, StripeAccounts.levelcode_key ]
+      unless keys.uniq.size == 2 && keys.all? { |key| StripeAccounts.key_mode(key) == "test" }
+        return "Use distinct thin.ly and LevelCode test keys for local creator payments."
+      end
+    end
 
     connect_secret_error
   end

@@ -26,9 +26,8 @@ module Api
           return render json: { error: "Invalid signature" }, status: :bad_request
         end
 
-        # Connect can deliver test events to the live URL. Acknowledge them
-        # before claiming their IDs or changing a real creator's account.
-        return head(:ok) if Rails.env.production? && event[:livemode] != true
+        # Neither live nor sandbox deliveries may affect the other environment.
+        return head(:ok) unless event[:livemode] == Rails.env.production?
 
         handled = handle_once(event)
         handled == :failed ? head(:internal_server_error) : head(:ok)
